@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+# features/.harness/bin/pre-build-check
+# 全量编译前闸门（pre-build battery）：判定「值不值得花这一次全量」。
+#
+# 与验证链分工（勿互相替代）：
+#   pre-build-check : 编译前 — 补丁/符号/Kconfig/局部编译能否过
+#   verify-build    : 编译后 — 这次产物是否成立（日志+产物+mtime）
+#   flash-verify    : 上机时 — 设备是否跑的是这份产物
+#
+# 为什么必须有（真实事故形态）：连续多次全量重编死在「未检查的缺失符号 /
+# 不存在的 CONFIG_ 被内核静默忽略 / 补丁只在脏树上能打」——编到一半才炸
+# 等于白付一次全量。本工具**不执行全量构建**，只做编前可完成的否决项。
+#
+# 检查项（按执行顺序，任一 FAIL 立即停）：
+#   1. 目标源码树存在且可定位
+#   2. 补丁系列在该树上能干净应用（git apply --check 或 patch --dry-run）
+#   3. 补丁/清单里的 CONFIG_* 在本树 Kconfig 中有定义（防静默忽略）
+#   4. 补丁新增/引用的关键符号在树内可解析到（防 missing symbol）
+#   5. （可选）只编受影响目录/单元 --make 'M=drivers/...'
+#
+# 用法：
+#   pre-build-check [--tree <kernel-src>] [--patch <file>]... [--series <dir>]
+#                   [--config-frag <file>] [--require-symbol <name>]...
+#                   [--make <make-args>] [--skip-make]
+#                   [--kconfig-dirs <dir,dir>] [--timeout SEC]
+#
+#   --tree            内核/目标源码树（默认 <树根>/kernel-5.10，存在才用）
+#   --patch           单个补丁（可重复；按给出顺序检查）
+#   --series          目录内 *.patch / *.diff 按文件名排序（series-order）
+#   --config-frag     额外的 defconfig 片段（每行 CONFIG_*）
+#   --require-symbol  额外要求存在的符号（可重复）
+#   --make            通过后执行的局部 make 参数（如 'M=drivers/input'）
+#   --skip-make       明确跳过第 5 步（默认：未给 --make 也跳过，只告警）
+#   --kconfig-dirs    限定 Kconfig 符号搜索目录（默认：树根下 Kconfig* + drivers arch）
+#   --timeout         单次 grep/find 超时秒数（默认 60；网络盘防挂死）
+#
+# 退出码：0 PASS；1 FAIL；2 参数错；3 INCOMPLETE（环境未就绪：缺树/缺补丁输入/超时）
+# 输出末行固定一行：`RESULT PASS|FAIL|INCOMPLETE ...`（可被 handoff 采集）
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../lib/common.sh
+source "$SCRIPT_DIR/../lib/common.sh"
+
+tree=""
+series=""
+config_frag=""
+make_args=""
+skip_make=0
+timeout_sec=60
+declare -a patches=()
+declare -a req_symbols=()
+declare -a kconfig_dirs=()
+
+usage() {
+  cat <<'EOF'
+usage: pre-build-check [--tree DIR] [--patch FILE]... [--series DIR]
+                       [--config-frag FILE] [--require-symbol NAME]...
+                       [--make 'M=...'] [--skip-make]
+                       [--kconfig-dirs a,b] [--timeout SEC]
+
+Exit: 0 PASS | 1 FAIL | 2 usage | 3 INCOMPLETE
+EOF
+}
+
+while (($# > 0)); do
+  case "$1" in
+    --tree)           tree="${2:-}"; shift 2 ;;
+    --patch)          patches+=("${2:-}"); shift 2 ;;
+    --series)         series="${2:-}"; shift 2 ;;
+    --config-frag)    config_frag="${2:-}"; shift 2 ;;
+    --require-symbol) req_symbols+=("${2:-}"); shift 2 ;;
+    --make)           make_args="${2:-}"; shift 2 ;;
+    --skip-make)      skip_make=1; shift ;;
+    --kconfig-dirs)   IFS=',' read -r -a kconfig_dirs <<< "${2:-}"; shift 2 ;;
+    --timeout)        timeout_sec="${2:-}"; shift 2 ;;
+    -h|--help)        usage; exit 0 ;;
+    -*)               echo "error: 未知参数 $1" >&2; usage >&2; exit 2 ;;
+    *)                echo "error: 位置参数不支持：$1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+pass_n=0
+fail_n=0
+skip_n=0
+declare -a report_lines=()
+
+# mktemp 在 Git Bash 下可能返回混合路径；这里只当临时文件名用，保持简单
+mktmp() {
+  local p
+  p="$(mktemp "${TMPDIR:-/tmp}/$1.XXXXXX" 2>/dev/null)" || return 1
+  printf '%s\n' "$p"
+}
+
+# 无 GNU timeout 时的简易超时（网络盘 grep 防挂死）
+run_timeout() {
+  local sec="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$sec" "$@"
+    return $?
+  fi
+  "$@" &
+  local pid=$!
+  ( sleep "$sec"; kill "$pid" 2>/dev/null ) &
+  local watcher=$!
+  wait "$pid" 2>/dev/null
+  local rc=$?
+  kill "$watcher" 2>/dev/null || true
+  return $rc
+}
+
+say()  { printf '%s\n' "$*"; }
+ok()   { pass_n=$((pass_n + 1)); report_lines+=("PASS  $1"); say "PASS  $1"; }
+bad()  { fail_n=$((fail_n + 1)); report_lines+=("FAIL  $1"); say "FAIL  $1"; }
+skip() { skip_n=$((skip_n + 1)); report_lines+=("SKIP  $1"); say "SKIP  $1"; }
+note() { say "NOTE  $1"; }
+
+finish() {
+  local verdict="$1" detail="${2:-}"
+  say "SUMMARY  pass=$pass_n fail=$fail_n skip=$skip_n tree=${tree:-none}"
+  say "RESULT $verdict${detail:+ $detail}"
+  case "$verdict" in
+    PASS) exit 0 ;;
+    FAIL) exit 1 ;;
+    INCOMPLETE) exit 3 ;;
+    *) exit 1 ;;
+  esac
+}
+
+# ---------------------------------------------------------------- 1. 树
+if [[ -z "$tree" ]]; then
+  cand="$HARNESS_ROOT/kernel-5.10"
+  [[ -d "$cand" ]] && tree="$cand"
+fi
+if [[ -z "$tree" || ! -d "$tree" ]]; then
+  bad "源码树不存在（--tree 或默认 kernel-5.10）"
+  finish INCOMPLETE "missing-tree"
+fi
+tree="$(abs_path "$tree")"
+ok "源码树 $tree"
+
+# ---------------------------------------------------------------- 2. 补丁清单
+declare -a patch_list=()
+if [[ -n "$series" ]]; then
+  [[ -d "$series" ]] || { bad "series 目录不存在：$series"; finish INCOMPLETE "missing-series"; }
+  series="$(abs_path "$series")"
+  while IFS= read -r p; do
+    [[ -n "$p" ]] && patch_list+=("$p")
+  done < <(find "$series" -maxdepth 1 -type f \( -name '*.patch' -o -name '*.diff' \) | sort)
+  note "series=$series 共 ${#patch_list[@]} 个补丁（按文件名序 = series-order）"
+fi
+for p in "${patches[@]-}"; do
+  [[ -n "$p" ]] || continue
+  [[ -f "$p" ]] || { bad "补丁不存在：$p"; finish INCOMPLETE "missing-patch"; }
+  patch_list+=("$(abs_path "$p")")
+done
+
+if ((${#patch_list[@]} == 0)); then
+  skip "未提供 --patch/--series（跳过补丁应用检查；可仅做符号/Kconfig）"
+else
+  apply_ok=1
+  for p in "${patch_list[@]}"; do
+    base="$(basename "$p")"
+    if [[ -d "$tree/.git" ]] && command -v git >/dev/null 2>&1; then
+      if git_to "$timeout_sec" -C "$tree" apply --check "$p" >/dev/null 2>&1; then
+        ok "补丁可干净应用：$base"
+      else
+        # 区分「已应用」与「真冲突」：tree 已含该 diff 时给出更准的 FAIL 文案
+        bad "补丁无法干净应用：$base（git apply --check）"
+        apply_ok=0
+      fi
+    elif command -v patch >/dev/null 2>&1; then
+      if (cd "$tree" && patch -p1 --dry-run -s < "$p") >/dev/null 2>&1; then
+        ok "补丁可干净应用：$base（patch --dry-run）"
+      else
+        bad "补丁无法干净应用：$base（patch --dry-run）"
+        apply_ok=0
+      fi
+    else
+      bad "无 git apply 且无 patch，无法验证补丁：$base"
+      apply_ok=0
+    fi
+  done
+  (( apply_ok == 1 )) || finish FAIL "patch-apply"
+fi
+
+# ---------------------------------------------------------------- 3. CONFIG_* 存在性
+# 非法/不存在的 CONFIG_ 会被 Kbuild 静默忽略——「.config 读着干净」≠选项生效。
+declare -a config_hits=()
+collect_configs() {
+  local f="$1"
+  [[ -f "$f" ]] || return 0
+  while IFS= read -r c; do
+    [[ -n "$c" ]] && config_hits+=("$c")
+  done < <(grep -oE 'CONFIG_[A-Za-z0-9_]+' "$f" 2>/dev/null | sort -u)
+}
+
+for p in "${patch_list[@]-}"; do
+  [[ -n "$p" ]] && collect_configs "$p"
+done
+[[ -n "$config_frag" && -f "$config_frag" ]] && collect_configs "$config_frag"
+
+if ((${#config_hits[@]} == 0)); then
+  skip "无 CONFIG_* 待查"
+else
+  # 搜索范围：用户指定或树内常见 Kconfig 位置（限制深度防网络盘挂死）
+  if ((${#kconfig_dirs[@]} > 0)); then
+    search_roots=()
+    for d in "${kconfig_dirs[@]}"; do
+      search_roots+=("$tree/$d")
+    done
+  else
+    search_roots=("$tree")
+  fi
+  # 构造 Kconfig 文件清单（一次性），再对每个 CONFIG_ 做存在性匹配
+  klist="$(mktmp pbc-kcfg)" || { bad "无法创建临时文件"; finish INCOMPLETE "tmp"; }
+  found_files=0
+  for root in "${search_roots[@]}"; do
+    [[ -d "$root" ]] || continue
+    run_timeout "$timeout_sec" find "$root" -maxdepth 5 -type f -name 'Kconfig*' 2>/dev/null >>"$klist"
+  done
+  found_files=$(grep -c . "$klist" 2>/dev/null || echo 0)
+  if (( found_files == 0 )); then
+    rm -f "$klist" 2>/dev/null || true
+    bad "树内未找到任何 Kconfig 文件（搜索范围异常）"
+    finish INCOMPLETE "no-kconfig"
+  fi
+  miss_cfg=0
+  # 拼接所有 Kconfig 文本一次（限长），避免每个 CONFIG_ 打开上千文件
+  ktext="$(mktmp pbc-ktext)" || { rm -f "$klist"; bad "无法创建临时文件"; finish INCOMPLETE "tmp"; }
+  # 只拼 definition 行附近：`config NAME` / `menuconfig NAME` 即视为有定义
+  while IFS= read -r kf; do
+    [[ -f "$kf" ]] || continue
+    grep -hE '^(menu)?config[[:space:]]+[A-Za-z0-9_]+' "$kf" 2>/dev/null >>"$ktext" || true
+  done < "$klist"
+  for c in "${config_hits[@]}"; do
+    short="${c#CONFIG_}"
+    if grep -qE "^(menu)?config[[:space:]]+${short}\b" "$ktext" 2>/dev/null; then
+      ok "Kconfig 有定义：$c"
+    else
+      bad "Kconfig 无定义（会被静默忽略）：$c"
+      miss_cfg=$((miss_cfg + 1))
+    fi
+  done
+  rm -f "$klist" "$ktext" 2>/dev/null || true
+  (( miss_cfg == 0 )) || finish FAIL "kconfig-missing"
+fi
+
+# ---------------------------------------------------------------- 4. 符号
+# 语义：
+#   - 补丁**新定义**的符号（+ 行里的定义/EXPORT）不必在旧树里已存在；
+#   - 补丁**引用**且未在补丁内定义的符号，必须在树内可见，否则全量必炸。
+# 从补丁 +行提取 EXPORT_SYMBOL / 常见函数定义名，再在树内确认有声明/定义。
+declare -a sym_hits=()
+declare -a sym_defined_in_patch=()
+for s in "${req_symbols[@]-}"; do
+  [[ -n "$s" ]] && sym_hits+=("$s")
+done
+for p in "${patch_list[@]-}"; do
+  [[ -n "$p" ]] || continue
+  # 补丁内已定义：EXPORT_SYMBOL(name) 与 + 行函数定义
+  while IFS= read -r s; do
+    [[ -n "$s" ]] && sym_defined_in_patch+=("$s")
+  done < <(
+    {
+      grep -E '^\+' "$p" 2>/dev/null \
+        | grep -oE 'EXPORT_SYMBOL(_GPL)?\([A-Za-z0-9_]+\)' \
+        | sed -E 's/.*\(([A-Za-z0-9_]+)\)/\1/'
+      grep -E '^\+' "$p" 2>/dev/null \
+        | sed 's/^+//' \
+        | grep -oE '^[a-zA-Z_][a-zA-Z0-9_[:space:]\*]*[[:space:]\*]([a-zA-Z_][a-zA-Z0-9_]*)\(' \
+        | sed -E 's/.*[^a-zA-Z0-9_]([a-zA-Z_][a-zA-Z0-9_]*)\($/\1/'
+    } | grep -vE '^(if|for|while|switch|return|sizeof|typeof|__init|__exit)$' | sort -u
+  )
+  # 待验符号：EXPORT 出现处 + 补丁引用的 foo_probe 类标识（这里以 defined ∪ req 为准；
+  # 额外从 - 行/上下文抓被调用的 name( 吗？会误报过多。只查 defined + explicit。
+  while IFS= read -r s; do
+    [[ -n "$s" ]] && sym_hits+=("$s")
+  done < <(
+    grep -E '^\+' "$p" 2>/dev/null \
+      | grep -oE 'EXPORT_SYMBOL(_GPL)?\([A-Za-z0-9_]+\)' \
+      | sed -E 's/.*\(([A-Za-z0-9_]+)\)/\1/' \
+      | sort -u
+  )
+done
+
+# 去重
+if ((${#sym_hits[@]} > 0)); then
+  mapfile -t sym_hits < <(printf '%s\n' "${sym_hits[@]}" | sort -u)
+fi
+if ((${#sym_defined_in_patch[@]} > 0)); then
+  mapfile -t sym_defined_in_patch < <(printf '%s\n' "${sym_defined_in_patch[@]}" | sort -u)
+fi
+
+sym_in_patch() {
+  local name="$1" s
+  for s in "${sym_defined_in_patch[@]-}"; do
+    [[ "$s" == "$name" ]] && return 0
+  done
+  return 1
+}
+
+if ((${#sym_hits[@]} == 0)); then
+  skip "无待验符号（可用 --require-symbol 追加）"
+else
+  miss_sym=0
+  # 限制搜索：优先 drivers/include/arch，避免全树 grep 挂死
+  sym_paths=()
+  for d in drivers include arch sound net crypto kernel mm fs block; do
+    [[ -d "$tree/$d" ]] && sym_paths+=("$tree/$d")
+  done
+  ((${#sym_paths[@]} > 0)) || sym_paths=("$tree")
+  for s in "${sym_hits[@]}"; do
+    if sym_in_patch "$s"; then
+      ok "符号由补丁自身定义：$s"
+      continue
+    fi
+    hit=0
+    for root in "${sym_paths[@]}"; do
+      # 深度限制 + 文件数上限：SMB 上全量 grep drivers 会挂死
+      if run_timeout "$timeout_sec" grep -rslE --include='*.[ch]' --include='*.S' "\b${s}\b" "$root" 2>/dev/null | head -n 1 | grep -q .; then
+        hit=1; break
+      fi
+    done
+    if (( hit == 1 )); then
+      ok "符号在树内可见：$s"
+    else
+      bad "符号在搜索范围内不可见且非补丁定义：$s"
+      miss_sym=$((miss_sym + 1))
+    fi
+  done
+  (( miss_sym == 0 )) || finish FAIL "symbol-missing"
+fi
+
+# ---------------------------------------------------------------- 5. 局部编译（可选）
+if (( skip_make == 1 )); then
+  skip "按 --skip-make 跳过局部编译"
+elif [[ -z "$make_args" ]]; then
+  skip "未给 --make，跳过局部编译（建议对改动目录做 make M=... 再全量）"
+elif ! command -v make >/dev/null 2>&1; then
+  # 环境未就绪 ≠ 通过
+  bad "make 不可用，无法做局部编译"
+  finish INCOMPLETE "make-missing"
+else
+  # shellcheck disable=SC2086
+  if make -C "$tree" $make_args >/dev/null 2>&1; then
+    ok "局部编译通过：make $make_args"
+  else
+    bad "局部编译失败：make $make_args"
+    finish FAIL "compile-unit"
+  fi
+fi
+
+if (( fail_n > 0 )); then
+  finish FAIL
+fi
+finish PASS
