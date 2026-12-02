@@ -18,9 +18,10 @@
 # 用法：
 #   handoff init <feature>
 #   handoff new <feature> --note "..." --blocker "..." --next "..."
+#     可选实验设计：--hypothesis "..." --variable "..." --falsifier "..." --refute-n N --budget N
 #   handoff capture <feature>          只刷新 AUTO 段，不动 HUMAN 段
 #   handoff show <feature> [--all]      新会话第一件事
-#   handoff check <feature>
+#   handoff check <feature> [--require-experiment]
 #   handoff list
 #
 # 位置：默认 features/<feature>/handoff/。
@@ -41,19 +42,27 @@ usage() {
   cat <<'EOF'
 usage: handoff <init|new|capture|show|check|list> [feature] [options]
 
-  init     建第一份 current.md（五段骨架，HUMAN 段留 TODO）
+  init     建第一份 current.md（五段+实验设计骨架，HUMAN 段留 TODO）
   new      把 current.md 归档成 handoff-NNN.md，再建新一份；自动 capture
-           --note "..."      本轮做了什么
-           --blocker "..."   当前阻塞（没有就写「无」）
-           --next "..."      下一步动作（尽量带文件路径）
+           --note "..."          本轮做了什么
+           --blocker "..."       当前阻塞（没有就写「无」）
+           --next "..."          下一步动作（尽量带文件路径）
+           --hypothesis "..."    实验：可证伪假设（改码上机/全量编译前必填）
+           --variable "..."      实验：本轮只动的一个变量
+           --falsifier "..."     实验：什么结果出现即否定本假设
+           --refute-n N          实验：本症状第 N 次被推翻（N>=3 必须换层再搜）
+           --budget N            实验：反驳预算（轻 hunt=5 / 重 hunt=15；超预算只交「已排除清单」）
+           --require-experiment  check 时实验设计未填即 INCOMPLETE
   capture  只刷新 AUTO 段（改动清单 + 证据指针），HUMAN 段原样保留
   show     打印 current.md；--all 另外列出归档
   check    五段齐备 + 三个 HUMAN 段已填 → RESULT PASS，否则 INCOMPLETE
+           （实验设计默认只 WARN；--require-experiment 或 HANDOFF_REQUIRE_EXPERIMENT=1 时必填）
   list     列出已有 handoff 的 feature
 
 环境变量：
-  HANDOFF_DIR           把接力卡写到独立仓（默认 features/<feature>/handoff）
-  HANDOFF_GIT_TIMEOUT   每个根 git status 的超时秒数（默认 8，防 Samba 挂死）
+  HANDOFF_DIR                  把接力卡写到独立仓（默认 features/<feature>/handoff）
+  HANDOFF_GIT_TIMEOUT          每个根 git status 的超时秒数（默认 8，防 Samba 挂死）
+  HANDOFF_REQUIRE_EXPERIMENT=1 等价 --require-experiment
 EOF
 }
 
@@ -61,11 +70,19 @@ sub="${1:-}"; shift || true
 [[ -z "$sub" ]] && { usage >&2; exit 2; }
 
 note=""; blocker=""; next=""; show_all=0; farg=""
+hypothesis=""; variable_v=""; falsifier=""; refute_n=""; budget_v=""
+require_experiment=0
 while (($# > 0)); do
   case "$1" in
     --note)    note="${2:-}"; shift 2 ;;
     --blocker) blocker="${2:-}"; shift 2 ;;
     --next)    next="${2:-}"; shift 2 ;;
+    --hypothesis) hypothesis="${2:-}"; shift 2 ;;
+    --variable)   variable_v="${2:-}"; shift 2 ;;
+    --falsifier)  falsifier="${2:-}"; shift 2 ;;
+    --refute-n)   refute_n="${2:-}"; shift 2 ;;
+    --budget)     budget_v="${2:-}"; shift 2 ;;
+    --require-experiment) require_experiment=1; shift ;;
     --all)     show_all=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*)        echo "error: 未知参数 $1" >&2; usage >&2; exit 2 ;;
@@ -144,6 +161,51 @@ fill_human() {
   return $rc
 }
 
+# 实验设计段：假设/变量/证伪/反驳计数/预算/换层（LPP 单变量+可证伪+反驳预算纪律）。
+# 任一子项给了就整段重写为「已填」形态；全空则保留骨架 TODO。
+fill_experiment() {
+  local path="$1" tmp rn=0
+  [[ -z "$hypothesis$variable_v$falsifier$refute_n$budget_v" ]] && return 0
+  [[ "$refute_n" =~ ^[0-9]+$ ]] && rn=$((10#$refute_n))
+  tmp="$(mktemp_u "${TMPDIR:-/tmp}/handoff-exp.XXXXXX")" || return 2
+  {
+    if [[ -n "$hypothesis" ]]; then
+      printf -- '- 假设：%s\n' "$hypothesis"
+    else
+      printf -- '- 假设：<!-- TODO: 可证伪一句 -->\n'
+    fi
+    if [[ -n "$variable_v" ]]; then
+      printf -- '- 变量：%s\n' "$variable_v"
+    else
+      printf -- '- 变量：<!-- TODO: 本轮只动什么；多于一个则拆 -->\n'
+    fi
+    if [[ -n "$falsifier" ]]; then
+      printf -- '- 证伪：%s\n' "$falsifier"
+    else
+      printf -- '- 证伪：<!-- TODO: 什么结果出现即否定本假设 -->\n'
+    fi
+    if [[ -n "$refute_n" ]]; then
+      printf -- '- 反驳计数：%s（本症状第 N 次被推翻；N≥3 必须换层再搜，禁止同层第 4 次微调）\n' "$refute_n"
+    else
+      printf -- '- 反驳计数：0（本症状第 N 次被推翻；N≥3 必须换层再搜）\n'
+    fi
+    if [[ -n "$budget_v" ]]; then
+      printf -- '- 反驳预算：%s（轻 hunt=5 / 重 hunt=15；超预算只交「已排除清单」，不再硬撑）\n' "$budget_v"
+    else
+      printf -- '- 反驳预算：<!-- TODO: 5 或 15；与会话 ≤2h 预算并行记账 -->\n'
+    fi
+    if (( rn >= 3 )); then
+      printf -- '- 换层状态：⚠️ 已触发强制换层（驱动 → DT/时钟/电源域 → 加载顺序/overlay → 供电/硬件）——本层结论只写「已排除」，填：已换层至 ____ / 已排除 ____\n'
+    else
+      printf -- '- 换层状态：未触发（N≥3 时脚本会强制写入换层要求）\n'
+    fi
+  } > "$tmp"
+  splice_block "$path" HUMAN experiment "$tmp"
+  local rc=$?
+  rm -f "$tmp" 2>/dev/null || true
+  return $rc
+}
+
 write_template() {
   local f="$1" path="$2" seq="$3" prev="$4" prevline=""
   [[ -n "$prev" ]] && prevline="> 上一份：\`$prev\`（归档，需要回溯再看）"
@@ -183,6 +245,17 @@ ${prevline}
 <!-- BEGIN HUMAN:next -->
 - <!-- TODO: 用 --next 填写；尽量带具体文件路径 -->
 <!-- END HUMAN:next -->
+
+## 6. 实验设计（改码进入全量编译或上机前必填）
+
+<!-- BEGIN HUMAN:experiment -->
+- 假设：<!-- TODO: 可证伪一句 -->
+- 变量：<!-- TODO: 本轮只动什么；多于一个则拆 -->
+- 证伪：<!-- TODO: 什么结果出现即否定本假设 -->
+- 反驳计数：0（本症状第 N 次被推翻；N≥3 必须换层再搜）
+- 反驳预算：<!-- TODO: 5 或 15；与会话 ≤2h 预算并行记账 -->
+- 换层状态：未触发（N≥3 时脚本会强制写入换层要求）
+<!-- END HUMAN:experiment -->
 EOF
 }
 
@@ -318,6 +391,7 @@ case "$sub" in
     fill_human "$cur" summary "$note" || exit 2
     fill_human "$cur" blocker "$blocker" || exit 2
     fill_human "$cur" next "$next" || exit 2
+    fill_experiment "$cur" || exit 2
     echo "# handoff init：$cur"
     report_ignore "$cur"
     do_capture "$f"
@@ -339,6 +413,7 @@ case "$sub" in
     fill_human "$cur" summary "$note" || exit 2
     fill_human "$cur" blocker "$blocker" || exit 2
     fill_human "$cur" next "$next" || exit 2
+    fill_experiment "$cur" || exit 2
     echo "# handoff new：上一份归档为 $arch，新一份 $cur"
     do_capture "$f"
     ;;
@@ -360,6 +435,10 @@ case "$sub" in
 
   check)
     [[ -f "$cur" ]] || { echo "# handoff check：缺 $cur" >&2; echo 'RESULT INCOMPLETE'; exit 3; }
+    # 环境变量可打开实验设计必填（与 --require-experiment 相同）
+    if [[ "${HANDOFF_REQUIRE_EXPERIMENT:-}" == "1" ]]; then
+      require_experiment=1
+    fi
     miss=0
     for h in "## 1. 做了什么" "## 2. 怎么验证的" "## 3. 改了哪些文件" "## 4. 当前阻塞" "## 5. 下一步"; do
       grep -qF "$h" "$cur" || { echo "MISSING  $h"; miss=$((miss + 1)); }
@@ -374,6 +453,48 @@ case "$sub" in
         miss=$((miss + 1))
       fi
     done
+    # 实验设计段：默认 WARN（不挡非实验轮次）；--require-experiment / 环境变量时必填
+    exp_block="$(awk '
+      $0 == "<!-- BEGIN HUMAN:experiment -->" { on = 1; next }
+      on && $0 == "<!-- END HUMAN:experiment -->" { exit }
+      on { print }' "$cur")"
+    exp_missing=0
+    if [[ -z "$exp_block" ]]; then
+      echo "WARN     缺少实验设计段（旧卡；新卡请用当前模板）"
+      if (( require_experiment == 1 )); then
+        miss=$((miss + 1))
+        exp_missing=1
+      fi
+    else
+      if printf '%s\n' "$exp_block" | grep -q 'TODO:'; then
+        exp_missing=1
+      fi
+      # 已填任一子项却仍残留 TODO，视为半填
+      if (( exp_missing == 1 )); then
+        if (( require_experiment == 1 )); then
+          echo "MISSING  HUMAN:experiment 实验设计未填全（--require-experiment）"
+          miss=$((miss + 1))
+        else
+          echo "WARN     HUMAN:experiment 实验设计未填全（上机/全量编译前必填；--require-experiment 可强制）"
+        fi
+      fi
+      # 反驳换层纪律：N≥3 必须有换层记录；预算超限只交「已排除清单」
+      rn_card="$(printf '%s\n' "$exp_block" | sed -nE 's/^[[:space:]]*-[[:space:]]*反驳计数：([0-9]+).*/\1/p' | head -n 1)"
+      if [[ "$rn_card" =~ ^[0-9]+$ ]] && (( 10#$rn_card >= 3 )); then
+        if printf '%s\n' "$exp_block" | grep -q '换层状态：未触发'; then
+          if (( require_experiment == 1 )); then
+            echo "MISSING  反驳计数=$rn_card≥3 但换层状态仍「未触发」——必须换层再搜（驱动→DT/时钟/电源→加载顺序→硬件），本层只写「已排除」"
+            miss=$((miss + 1))
+          else
+            echo "WARN     反驳计数=$rn_card≥3 但换层状态仍「未触发」——必须换层再搜，禁止同层第 4 次微调"
+          fi
+        fi
+      fi
+      b_card="$(printf '%s\n' "$exp_block" | sed -nE 's/^[[:space:]]*-[[:space:]]*反驳预算：([0-9]+).*/\1/p' | head -n 1)"
+      if [[ "$rn_card" =~ ^[0-9]+$ && "$b_card" =~ ^[0-9]+$ ]] && (( 10#$rn_card > 10#$b_card )); then
+        echo "WARN     反驳计数=$rn_card 已超预算=$b_card——只交「已排除清单」，不再硬撑同一层"
+      fi
+    fi
     if grep -q '采集超时' "$cur"; then
       echo "WARN     某个根的 git 状态采集超时，AUTO:files 里该行状态未知"
     fi

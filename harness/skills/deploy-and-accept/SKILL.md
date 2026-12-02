@@ -64,7 +64,12 @@ adb -s "$ANDROID_SERIAL" logcat -b crash -d -v epoch,nsec -T <boot 基线>
 | `RESULT FAIL` | 任一断言失败或查询失败 | 非 0 |
 | `RESULT INCOMPLETE` | 环境未就绪（无设备/未构建/未授权） | 非 0 |
 
-`INCOMPLETE` 即使在 `--allow-skip` 下退出 0，也不是验收通过。
+**FAIL≠SKIP 契约（强制）**：
+
+- 空输出 / 超时 / 传输失败 / `adb` 断连 → 一律 **FAIL 或 INCOMPLETE**，禁止当 PASS；
+- 查询失败 ≠ "不存在"，也不得 SKIP 了事——保留退出码并输出 `FAIL <查询失败>`；
+- `INCOMPLETE` 即使在 `--allow-skip` 下退出 0，也**不是验收通过**，消费方不得当成功；
+- 验证步骤自身的空输出/超时 = FAIL，永不静默通过；判定前可先在已知内容上自检验证方法。
 
 ## 明确不做
 

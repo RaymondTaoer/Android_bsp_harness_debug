@@ -10,7 +10,13 @@
 # 用法：
 #   verify-build --log <file> [--artifact <path>]... [--since <epoch>] [--marker <text>]
 #
-# 退出码：0 PASS；1 FAIL；3 INCOMPLETE（环境未就绪：日志缺失）
+# FAIL≠SKIP 契约（消费方必须遵守）：
+#   空输出 / 超时 / 传输失败 / mtime 不可读 → 一律 FAIL 或 INCOMPLETE，禁止当 PASS。
+#   SKIP 在本工具里只意味着「该项无法判定」，它把总结果压成 INCOMPLETE(3)；
+#   消费方**不得**把 INCOMPLETE 当成功，也不得把「没跑」当「通过」。
+#   验证工具自身的空输出/超时 = FAIL，永不静默通过（先在已知内容上自检过再信它）。
+#
+# 退出码：0 PASS；1 FAIL；3 INCOMPLETE（环境未就绪：日志缺失；或有 SKIP 项）
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
