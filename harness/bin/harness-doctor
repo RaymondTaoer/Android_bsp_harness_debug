@@ -9,6 +9,7 @@
 #
 # 用法：
 #   bash features/.harness/bin/harness-doctor          # 人读体检
+#   bash features/.harness/bin/harness-doctor --quick  # 跳过全库扫描（普通源码修改）
 #   bash features/.harness/bin/harness-doctor --strict # 有 WARN 也返回非 0
 #
 # 退出码：0 无 FAIL；1 有 FAIL；2 环境错误
@@ -17,6 +18,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=../lib/common.sh
 source "$SCRIPT_DIR/../lib/common.sh"
+export CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$HARNESS_ROOT}"
 
 # 选一个真正可用的 Python：Windows 的 python3 可能只是 Store 占位 shim
 # （command -v 能命中，但执行任何参数都退出 49、无输出，2026-11-26 实测）。
@@ -27,13 +29,15 @@ for c in python3 python; do
   fi
 done
 
-strict=0
-case "${1:-}" in
-  --strict) strict=1 ;;
-  -h|--help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-  '') : ;;
-  *) echo "error: 未知参数 $1" >&2; exit 2 ;;
-esac
+strict=0; quick=0
+while (($# > 0)); do
+  case "$1" in
+    --strict) strict=1; shift ;;
+    --quick) quick=1; shift ;;
+    -h|--help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "error: 未知参数 $1" >&2; exit 2 ;;
+  esac
+done
 
 fails=0; warns=0
 ok()   { printf '[ OK ] %s\n' "$*"; }
@@ -58,7 +62,11 @@ else
   fail "缺少可用 Python（试过 python3 / python；Windows Store 的 python3 占位 shim 不算）"
 fi
 if command -v codegraph >/dev/null 2>&1; then
-  ok "codegraph: $(codegraph --version 2>/dev/null | tr -d '\r\n')"
+  if (( quick == 1 )); then
+    ok "codegraph 已安装（快速模式不启动 CLI）"
+  else
+    ok "codegraph: $(codegraph --version 2>/dev/null | tr -d '\r\n')"
+  fi
 else
   warn "未安装 codegraph：本机不能建库/查询（算法与脚本仍可用）"
 fi
@@ -69,18 +77,19 @@ else
 fi
 
 # ---- 2. 客户端 hook 可移植性（共享文件里不能出现盘符）----
-drv_re='[A-Za-z]:[\\/]'
-for f in ".claude/settings.json" ".claude/settings.local.json" ".opencode/settings.json"; do
-  [[ -f "$HARNESS_ROOT/$f" ]] || continue
-  if grep -qE "$drv_re" "$HARNESS_ROOT/$f"; then
-    fail "$f 含写死盘符路径（会让另一端 hook 失效）"
-    grep -nE "$drv_re" "$HARNESS_ROOT/$f" | sed 's/^/       /'
-  else
-    ok "$f 无写死盘符"
-  fi
-done
+if (( quick == 0 )); then
+  drv_re='[A-Za-z]:[\\/]'
+  for f in ".claude/settings.json" ".claude/settings.local.json" ".opencode/settings.json"; do
+    [[ -f "$HARNESS_ROOT/$f" ]] || continue
+    if grep -qE "$drv_re" "$HARNESS_ROOT/$f"; then
+      fail "$f 含写死盘符路径（会让另一端 hook 失效）"
+      grep -nE "$drv_re" "$HARNESS_ROOT/$f" | sed 's/^/       /'
+    else
+      ok "$f 无写死盘符"
+    fi
+  done
 
-hook_out="$("$PY" - "$HARNESS_ROOT" <<'PY'
+  hook_out="$("$PY" - "$HARNESS_ROOT" <<'PY'
 import json, os, sys
 root = sys.argv[1]
 cmds = []; bad = False
@@ -117,11 +126,27 @@ else:
 sys.exit(1 if bad else 0)
 PY
 )" || fails=$((fails + 1))
-printf '%s\n' "$hook_out"
+  printf '%s\n' "$hook_out"
+else
+  info "快速模式：跳过客户端 hook 解析"
+fi
 
 # ---- 3. CodeGraph 库：数量 + 路径可移植性（DB 内应为相对路径）----
-if command -v codegraph >/dev/null 2>&1; then
-  mapfile -t dbs < <(find "$HARNESS_ROOT" -maxdepth 5 -type f -name codegraph.db 2>/dev/null | sort)
+if (( quick == 1 )); then
+  info "快速模式：跳过 CodeGraph 全库扫描（规则/索引变更时跑完整模式）"
+elif command -v codegraph >/dev/null 2>&1; then
+  if [[ -f "$ROOTS_TSV" ]]; then
+    mapfile -t dbs < <(
+      awk -F'\t' '!/^#/ && NF>=5 {print $5}' "$ROOTS_TSV" |
+        sort -u |
+        while IFS= read -r rel; do
+          db="$HARNESS_ROOT/$rel/.codegraph/codegraph.db"
+          [[ -f "$db" ]] && printf '%s\n' "$db"
+        done
+    )
+  else
+    mapfile -t dbs < <(find "$HARNESS_ROOT" -maxdepth 5 -type f -name codegraph.db 2>/dev/null | sort)
+  fi
   if (( ${#dbs[@]} == 0 )); then
     warn "未发现 .codegraph 库（先跑 bash features/.harness/bin/cg-build-server）"
   else
@@ -150,37 +175,119 @@ PY
   fi
 fi
 
-# ---- 4. MCP 注册（客户端各自一份，不共享）----
-if [[ -f "$HOME/.claude.json" ]]; then
-  if "$PY" - "$HOME/.claude.json" <<'PY'
-import json, sys
-try:
-    d = json.load(open(sys.argv[1], encoding='utf-8'))
-except Exception:
-    sys.exit(1)
-found = any('codegraph' in (v or {}) for v in [d.get('mcpServers')])
-if not found:
-    for p in (d.get('projects') or {}).values():
-        if isinstance(p, dict) and 'codegraph' in (p.get('mcpServers') or {}):
-            found = True
-            break
-sys.exit(0 if found else 1)
-PY
-  then ok "Claude Code 已注册 codegraph MCP（server 名 codegraph，参数 projectPath）"
-  else warn "~/.claude.json 未发现 codegraph MCP；该配置按主机各自维护"
+# ---- 3b. 索引边界（游离/嵌套库、SMB 写入证据、体量、langs）----
+if (( quick == 0 )) && [[ -f "$HARNESS_ROOT/features/.harness/bin/cg-audit" ]]; then
+  echo "---- CodeGraph 索引边界（cg-audit）----"
+  audit_out="$(timeout 300 bash "$HARNESS_ROOT/features/.harness/bin/cg-audit" 2>&1)"
+  audit_rc=$?
+  printf '%s\n' "$audit_out" | grep -E '^\[(FAIL|WARN)\]|^RESULT|^SUMMARY' || true
+  case "$audit_rc" in
+    0) ok "cg-audit 无 FAIL" ;;
+    1) fail "cg-audit 报告 FAIL（见上）" ;;
+    *) warn "cg-audit 未完成（exit $audit_rc）" ;;
+  esac
+fi
+
+# ---- 3c. 根规则快照（harness 独立仓）----
+if (( quick == 0 )) && [[ -f "$HARNESS_ROOT/features/.harness/bin/sync-root-rules" ]]; then
+  echo "---- 根规则快照（sync-root-rules）----"
+  sr_out="$(bash "$HARNESS_ROOT/features/.harness/bin/sync-root-rules" --check 2>&1)"
+  sr_rc=$?
+  printf '%s\n' "$sr_out" | grep -E '^DRIFT|^RESULT' || true
+  if (( sr_rc == 0 )); then
+    ok "root-rules 快照与根文件一致"
+  else
+    warn "root-rules 快照落后：改完根规则后运行 sync-root-rules 并提交 harness 仓"
   fi
-else
-  warn "未找到 ~/.claude.json（MCP 注册按主机各自维护）"
+fi
+
+# ---- 4. MCP 注册（区分 SMB 只读与本地可写项目）----
+if (( quick == 0 )); then
+  network_flag=0
+  source_is_network_fs "$HARNESS_ROOT" && network_flag=1
+  client_out="$("$PY" - "$HOME" "$(to_native "$HARNESS_ROOT")" "$network_flag" <<'PY'
+import json, os, pathlib, sys, tomllib
+
+home, project = pathlib.Path(sys.argv[1]), sys.argv[2].replace('\\', '/').lower()
+network = sys.argv[3] == '1'
+
+problems = []
+claude = home / '.claude.json'
+if claude.is_file():
+    try:
+        data = json.loads(claude.read_text(encoding='utf-8'))
+        global_server = (data.get('mcpServers') or {}).get('codegraph')
+        project_cfg = None
+        for key, value in (data.get('projects') or {}).items():
+            if key.replace('\\', '/').lower() == project:
+                project_cfg = value if isinstance(value, dict) else {}
+                break
+        project_server = ((project_cfg or {}).get('mcpServers') or {}).get('codegraph')
+        effective_server = project_server or global_server
+        disabled = 'codegraph' in ((project_cfg or {}).get('disabledMcpServers') or [])
+        args = (effective_server or {}).get('args') or []
+        no_watch = '--no-watch' in args
+        smb_proxy = any(('codegraph-smb-mcp' in str(value) or 'codegraph-mcp-guard' in str(value)) for value in args)
+        if not effective_server:
+            problems.append('Claude Code 全局未注册 codegraph')
+        elif disabled:
+            problems.append('Claude Code：项目禁用了 codegraph')
+        elif network and not (no_watch or smb_proxy):
+            problems.append('Claude Code：SMB 项目未使用 no-watch 或只读适配器')
+        elif not network and no_watch:
+            problems.append('Claude Code：本地项目被强制关闭 watcher')
+        else:
+            mode = ('SMB 项目只读适配器' if smb_proxy else 'SMB 项目 no-watch') if network else '本地项目 watcher 可用'
+            print(f'[ OK ] Claude Code codegraph：{mode}')
+    except Exception as exc:
+        problems.append(f'Claude Code 配置不可解析：{exc}')
+else:
+    print('[WARN] 未找到 ~/.claude.json')
+
+global_cfg = home / '.codex' / 'config.toml'
+project_cfg = pathlib.Path(sys.argv[2]) / '.codex' / 'config.toml'
+def load(path):
+    if not path.is_file():
+        return {}
+    try:
+        return tomllib.loads(path.read_text(encoding='utf-8'))
+    except Exception:
+        return {}
+global_data = load(global_cfg)
+project_data = load(project_cfg)
+base = (global_data.get('mcp_servers') or {}).get('codegraph')
+override = (project_data.get('mcp_servers') or {}).get('codegraph')
+effective = override or base
+if not effective:
+    print('[WARN] Codex 未找到 codegraph MCP')
+else:
+    args = effective.get('args') or []
+    no_watch = '--no-watch' in args
+    smb_proxy = any(('codegraph-smb-mcp' in str(value) or 'codegraph-mcp-guard' in str(value)) for value in args)
+    if network and not (no_watch or smb_proxy):
+        problems.append('Codex：SMB 项目未使用 no-watch 或只读适配器')
+    elif not network and no_watch:
+        problems.append('Codex：本地项目被项目配置强制关闭 watcher')
+    else:
+        mode = ('SMB 项目只读适配器' if smb_proxy else 'SMB 项目 no-watch') if network else '本地项目 watcher 可用'
+        print(f'[ OK ] Codex codegraph：{mode}')
+
+for item in problems:
+    print(f'[FAIL] {item}')
+sys.exit(1 if problems else 0)
+PY
+)" || fails=$((fails + 1))
+  printf '%s\n' "$client_out"
 fi
 
 # ---- 5. 生成器与索引位置 ----
-for s in sync-agent-rules cg-route cg-build-server; do
+for s in sync-agent-rules cg-route cg-build-server cg-sync-changed codegraph-smb-mcp codegraph-mcp-guard cg-audit verify-codegraph-timer repo-git sync-root-rules; do
   [[ -f "$HARNESS_ROOT/features/.harness/bin/$s" ]] && ok "存在 features/.harness/bin/$s" || fail "缺少 features/.harness/bin/$s"
 done
 [[ -f "$HARNESS_ROOT/CLAUDE.md" ]] && ok "根约束 CLAUDE.md 存在" || fail "缺少根 CLAUDE.md"
 
 # ---- 6. 协作租约 ----
-if [[ -f "$HARNESS_ROOT/features/.harness/bin/harness-lease" ]]; then
+if (( quick == 0 )) && [[ -f "$HARNESS_ROOT/features/.harness/bin/harness-lease" ]]; then
   echo "---- 协作租约 ----"
   bash "$HARNESS_ROOT/features/.harness/bin/harness-lease" status
 fi
@@ -189,7 +296,8 @@ fi
 echo "------------------------------------------------------------"
 if [[ "$(uname -s 2>/dev/null)" == MINGW* || "$(uname -s 2>/dev/null)" == MSYS* || "$(uname -s 2>/dev/null)" == CYGWIN* ]]; then
   info "本机角色（Windows）：设备操作 / 刷机验证 / 最终现象确认"
-  info "  * codegraph 尽量只读：索引应在服务器本地盘建，SMB 上全量 init 会很慢"
+  info "  * SMB 的 Y:/Z: 只查询服务器索引，使用项目级只读适配器"
+  info "  * Windows 本地盘项目可正常 init/sync/index 并使用 watcher"
   info "  * 共享文件里禁止写死 Y:\\ 路径；hook 用 $CLAUDE_PROJECT_DIR"
 else
   info "本机角色（服务器）：代码检索 / codegraph 建库 / 编译与源码级调试"

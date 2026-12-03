@@ -290,3 +290,17 @@ done
 纪律从「一级目录」改成「路由命中的最长前缀」，并用 `CODEGRAPH_QUERY_POOL_SIZE`/
 `NO_DAEMON`/WAL 三个变量压住并发与首读长尾**——框架脚本本身几乎不用动，
 改动集中在配置、排除规则和规则正文。
+
+---
+
+## 10. 2026-12-03 补充：边界体检与定时同步
+
+本文是 A14 的实测长版；上游同主题新增了两份更短的通用文档，随本仓分发：
+
+- `docs/CODEGRAPH-PERIODIC-SYNC.md`：服务器本地盘的 `cg-sync-changed` 增量同步与
+  `verify-codegraph-timer` 校验；SMB/NFS 上禁止写索引。
+- `docs/CODEGRAPH-SMB-CLIENTS.md`：`codegraph-smb-mcp` 只读适配器与
+  `codegraph-mcp-guard` 的接入方式；`projectPath` 必须恰好等于叶子库根。
+
+日常体检优先 `cg-assert fresh <root>`（秒级）与 `cg-audit`；`cg-assert env --probe`
+在 36+ 库上要逐库串行探测，只用于明确的连通性排查。

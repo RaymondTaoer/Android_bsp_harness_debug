@@ -68,6 +68,46 @@ canon_path() {
   to_msys "$p"
 }
 
+# Query-side cache for the generated route table. On SMB, reading the shared
+# file on every cg-route call costs seconds. The cache is local to the client
+# and refreshed at most every five minutes or when cg-roots/sync changes it.
+query_roots_tsv() {
+  local cache_dir cache meta age now remote_mtime tmp
+  source_is_network_fs "$HARNESS_ROOT" || { printf '%s\n' "$ROOTS_TSV"; return 0; }
+  if [[ -n "${LOCALAPPDATA:-}" ]]; then
+    cache_dir="$LOCALAPPDATA/rk3562-harness-cache"
+  else
+    cache_dir="${XDG_CACHE_HOME:-${TMPDIR:-/tmp}}/rk3562-harness-cache"
+  fi
+  cache="$cache_dir/codegraph-roots.tsv"
+  meta="$cache.mtime"
+  mkdir -p "$cache_dir" 2>/dev/null || { printf '%s\n' "$ROOTS_TSV"; return 0; }
+  now="$(date +%s)"
+  age=-1
+  if [[ -f "$cache" ]]; then
+    age=$(( now - $(stat_mtime "$cache" || echo 0) ))
+  fi
+  if (( age >= 0 && age < 300 )); then
+    printf '%s\n' "$cache"
+    return 0
+  fi
+  remote_mtime="$(stat_mtime "$ROOTS_TSV" 2>/dev/null || echo 0)"
+  if [[ -f "$cache" && -f "$meta" ]] && [[ "$(cat "$meta" 2>/dev/null)" == "$remote_mtime" ]]; then
+    touch "$cache" 2>/dev/null || true
+    printf '%s\n' "$cache"
+    return 0
+  fi
+  tmp="$cache.tmp.$$"
+  if cp "$ROOTS_TSV" "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$cache"
+    printf '%s\n' "$remote_mtime" > "$meta"
+    printf '%s\n' "$cache"
+  else
+    rm -f "$tmp" 2>/dev/null || true
+    printf '%s\n' "$ROOTS_TSV"
+  fi
+}
+
 abs_path() {
   canon_path "$1"
 }
@@ -93,6 +133,50 @@ to_native() {
 stat_mtime() {
   [[ -f "$1" ]] || return 1
   if stat -c %Y "$1" >/dev/null 2>&1; then stat -c %Y "$1"; else stat -f %m "$1"; fi
+}
+
+# 返回 0 表示路径位于网络文件系统。Windows 的 Y:/Z: SMB 映射和 Linux 的
+# CIFS/NFS 挂载都应在服务器本地建库，不能让客户端 watcher/init 写索引。
+source_is_network_fs() {
+  local path abs fs
+  path="${1:-$PWD}"
+  if [[ ! -d "$path" ]]; then
+    path="$(dirname "$path")"
+  fi
+  abs="$(abs_path "$path")"
+  fs="$(
+    awk -v path="$abs" '
+      function unesc(s) { gsub(/\\040/, " ", s); return s }
+      {
+        mount=unesc($2)
+        if (path==mount || index(path, mount "/")==1) {
+          if (length(mount)>best) {best=length(mount); fs=tolower($3)}
+        }
+      }
+      END {print fs}
+    ' /proc/mounts 2>/dev/null
+  )"
+  case "$fs" in
+    smbfs|cifs|nfs|nfs4|sshfs|9p) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+network_fs_type() {
+  local path abs
+  path="${1:-$PWD}"
+  [[ -d "$path" ]] || path="$(dirname "$path")"
+  abs="$(abs_path "$path")"
+  awk -v path="$abs" '
+    function unesc(s) { gsub(/\\040/, " ", s); return s }
+    {
+      mount=unesc($2)
+      if (path==mount || index(path, mount "/")==1) {
+        if (length(mount)>best) {best=length(mount); fs=$3}
+      }
+    }
+    END {print fs}
+  ' /proc/mounts 2>/dev/null
 }
 
 fmt_epoch() {
@@ -198,6 +282,22 @@ codegraph_files_to() {
   return $rc
 }
 
+# 任意 codegraph 子命令的超时封装（query / impact / node / callers ...）。
+# 用法：codegraph_to <秒> <projectPath> <子命令> [参数...]
+# 返回：0 正常；137/124 超时（-s KILL 返回 137）；其它为 codegraph 自身退出码。
+codegraph_to() {
+  local secs="$1" proj="$2"; shift 2
+  local out rc
+  if [[ "$secs" =~ ^[0-9]+$ ]] && (( secs > 0 )) && command -v timeout >/dev/null 2>&1; then
+    out="$(timeout -s KILL "$secs" codegraph "$1" -p "$proj" "${@:2}" 2>&1)"
+  else
+    out="$(codegraph "$1" -p "$proj" "${@:2}" 2>&1)"
+  fi
+  rc=$?
+  printf '%s' "$out"
+  return $rc
+}
+
 # 按 PID 杀进程树（精确，不误伤其它 node 进程）。
 _kill_tree() {
   local pid="$1"
@@ -225,7 +325,9 @@ route_for() {
   [[ -f "$ROOTS_TSV" ]] || return 2
   while IFS=$'\t' read -r dir mcp db langs dbroot || [[ -n "${dir:-}" ]]; do
     [[ -z "${dir:-}" || "$dir" == \#* ]] && continue
-    prefix="$(norm_path "$HARNESS_ROOT/$dir")"
+    dir="${dir//\\//}"
+    while [[ "$dir" == */ && "$dir" != "/" ]]; do dir="${dir%/}"; done
+    prefix="$HARNESS_ROOT/$dir"
     if [[ "$target" == "$prefix" || "$target" == "$prefix"/* ]]; then
       len=${#prefix}
       if (( len > best_len )); then
@@ -253,7 +355,7 @@ db_status() {
     printf 'unknown\tdb_mtime=%s last_commit=%s\n' "${mtime:--}" "${last:--}"
     return 0
   fi
-  detail="db_mtime=$(fmt_epoch "$mtime") last_commit=$(fmt_epoch "$last")"
+  detail="HEAD-only db_mtime=$(fmt_epoch "$mtime") last_commit=$(fmt_epoch "$last")"
   if (( mtime >= last )); then
     printf 'fresh\t%s\n' "$detail"
   else

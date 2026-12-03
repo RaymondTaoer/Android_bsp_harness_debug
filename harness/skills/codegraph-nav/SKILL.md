@@ -14,10 +14,13 @@ description: 在一棵树被切成多个隔离 codegraph 库的 BSP/Android 源�
   bash features/.harness/bin/cg-route --list    # 已登记的库 + 库路径
   ```
 
-- **库可以是 L2/L3 子目录**：大体量目录按耦合边界切成多个小库（见
-  `docs/CODEGRAPH-SCALING.md`）。`projectPath` 不是"一级顶层目录"，而是
-  `cg-route` 命中的**最长前缀目录**。传一级目录时 codegraph 会**静默返回
-  "请用内置工具"提示、不报错** —— 这是最隐蔽的一类"查不到"。
+- **库可以是 L2/L3 子目录**：大体量目录按耦合边界切成多个小库。`projectPath`
+  不是"一级顶层目录"，而是 `cg-route` 命中的**最长前缀目录**。传一级目录时
+  codegraph 会**静默返回"请用内置工具"提示、不报错** —— 这是最隐蔽的一类
+  "查不到"。
+- **projectPath 必须恰好等于叶子库根**：`kernel-5.10/drivers/media/i2c` 这类
+  子目录即使自带 `.codegraph` 也会被适配器拒绝（多为旧版残留索引）。适配器
+  会返回正确根路径，照抄即可。`cg-audit` 负责发现游离/嵌套库。
 - **语言不限于 C/Java**：codegraph 支持 kotlin（`.kt`/`.kts`）、rust（`.rs`）、python、go、csharp、swift、dart、scala、php、ruby 等，但**是否可查取决于该库索引里是否真有这门语言**。判定方法：
 
   ```bash
@@ -47,9 +50,14 @@ bash features/.harness/bin/cg-route <任意文件或目录>
   `frameworks/base/packages/`、以及切成子库后的 `frameworks/base/core` 与
   `frameworks/base/services`，判据永远是 `cg-route` 的输出。
 
-> **已核实**：客户端只注册了一个 MCP server `codegraph`（`codegraph serve --mcp`），
-> 工具名固定为 `codegraph_explore` / `_search` / `_node` / `_callers` / `_callees` / `_impact` / `_files` / `_status`。
-> 选根靠**参数 `projectPath`**，不存在 `mcp__codegraph_<根>` 这类按根拆分的 server，也不存在 `--root` 参数。
+> **已核实（codegraph 1.6.7）**：MCP 默认只暴露 `codegraph_explore`
+> （上游 `DEFAULT_MCP_TOOLS = {explore}`）。没有 `codegraph_callers` 等 7 个
+> MCP 工具；它们用 CLI：
+> `codegraph query|node|callers|callees|impact|files|status -p <projectPath> ...`
+> （`status` 用位置参数，不是 `-p`）。若确实需要更多 MCP 工具，服务器需显式设
+> `CODEGRAPH_MCP_TOOLS=explore,search,node,...`，并同步更新本文件。
+> 选根靠**参数 `projectPath`**，不存在 `mcp__codegraph_<根>` 这类按根拆分的
+> server，也不存在 `--root` 参数。
 
 ## 第二步：查询
 
@@ -72,10 +80,13 @@ bash features/.harness/bin/cg-route <任意文件或目录>
 ## 第三步：先验库的新鲜度与体量
 
 ```bash
-bash features/.harness/bin/cg-assert env --probe   # 全部库（含可查询性探测）
-bash features/.harness/bin/cg-assert fresh <root>  # 单库新鲜度
-bash features/.harness/bin/cg-bench                # 单库 db 大小 + query 延迟 + 达标判定
+bash features/.harness/bin/cg-assert fresh <root>  # 单库新鲜度（首选，秒级）
+bash features/.harness/bin/cg-bench <root>         # 单库 db 大小 + query 延迟 + 达标判定
+bash features/.harness/bin/cg-audit                # 游离/嵌套库、SMB 写入证据、体量（秒级）
 ```
+
+`cg-assert env --probe` 现在要对 36+ 个库逐串行探测（每库 45s），已不适合日常；
+只在明确需要全库连通性时用，并优先 `cg-assert fresh`。
 
 - **体量阈值**：单库 `≤0.5 GB / ≤6,000 索引文件`（硬红线 1 GB / 10,000），
   `query -l 1 < 8s`、`explore < 15s`。超红线 → 继续排除或再切一层，
@@ -137,9 +148,25 @@ bash features/.harness/bin/cg-slice --file frameworks/base/Foo.java --map
 3. 输出 `parse produced no symbols` 或工具报错；
 4. `codegraph query` 无结果，但你知道符号刚新增（索引未同步）；
 5. 库状态 `stale` / `missing`，或 `cg-assert langs` 返回 3（库缺失或 `database disk image is malformed`）；
-6. `cg-bench` 判 `TIMEOUT` / `OVERSIZE` / `SLOW`，或 MCP 返回 busy/retry 提示。
+6. `cg-bench` 判 `TIMEOUT` / `OVERSIZE` / `SLOW`，或 MCP 返回 busy/retry 提示；
+7. SMB 适配器报 `projectPath must be the leaf-library root`：说明传了子目录/嵌套库，
+   改用报错里给出的根；报 `route table missing` 时先让服务器跑 `cg-roots sync`。
 
 回退时明确说一句：「codegraph 解析失败/未同步，切换 ripgrep 检索」。
+
+## Windows / Samba 只读边界
+
+- 在 Windows 上，**workspace 应开在树根** `Y:\RK3562Android`；叶子目录只作为
+  `projectPath`。Claude/Codex 的 `.claude/settings.json`、`.mcp.json`、
+  `.codex/config.toml` 按 workspace 作用域加载，不会从叶子目录向上继承。
+- Windows 全局 MCP 必须走 `features/.harness/bin/codegraph-mcp-guard`
+  （安装脚本 `install-windows-mcp.ps1`）。它在 SMB 树内自动切到只读适配器，
+  在 Windows 本地盘项目仍用正常 `serve --mcp`。
+- 只读适配器只做查询：不 `init` / `sync` / `index`，不启动 watcher。实测一次
+  explore 前后 `codegraph.db` 与 `-wal` 的 sha256 不变；仅 SQLite 读协调会刷新
+  `-shm` 的 mtime，因此共享目录需可写，但**不会写索引**。
+- 发现 `.codegraph/daemon.log` 出现 `File watcher active for Y:\...` 就是违规写入，
+  跑 `cg-audit` 定位；不要用 `taskkill /IM node.exe` 清理。
 
 ## 输出规范
 

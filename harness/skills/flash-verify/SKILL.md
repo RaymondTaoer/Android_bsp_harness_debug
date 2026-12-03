@@ -25,8 +25,11 @@ description: 在拿设备功能现象下结论之前，证明"设备上跑的确
 ```bash
 bash features/.harness/bin/flash-verify --serial <已确认序列号> \
   [--expect '<node>:<prop>=<value>']... \
-  [--kernel-image <path>] [--boot-img <path>]
+  [--kernel-image <path>] [--boot-img <path>] [--self-check]
 ```
+
+`--self-check`：先验证抽取/缓存逻辑本身（合成 banner 往返），自检失败则本轮判定作废——
+「验证工具的空输出/超时 = FAIL，永不静默通过」。
 
 判定 4 项：
 

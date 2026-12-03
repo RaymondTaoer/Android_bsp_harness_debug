@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# features/.harness/bin/cg-audit —— CodeGraph 索引边界体检
+#
+# 分层建库后最容易出的问题不是"查得慢"，而是"查错库"：
+#   - 注册库内部残留嵌套 .codegraph（旧版本/误 init），可被直接 projectPath 命中；
+#   - 未登记的游离库（Windows 在 SMB 上直接 serve --mcp 时生成）；
+#   - Windows 客户端违反只读边界，在 Samba 上开 watcher / 写索引。
+# 本脚本只读：不建库、不 sync、不删文件。
+#
+# 用法：
+#   cg-audit                常规检查（快）
+#   cg-audit --deep         扫描整棵树里的 .codegraph（服务器本地用）
+#   cg-audit --strict       WARN 也返回 1
+#   cg-audit --skip-adapter 不做适配器 tools/list 冒烟
+#
+# 退出码：0 无 FAIL；1 有 FAIL（或 --strict 下有 WARN）；2 参数错；3 数据不可用
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../lib/common.sh
+source "$SCRIPT_DIR/../lib/common.sh"
+
+deep=0; strict=0; skip_adapter=0; writer_window=900
+while (($# > 0)); do
+  case "$1" in
+    --deep) deep=1; shift ;;
+    --strict) strict=1; shift ;;
+    --skip-adapter) skip_adapter=1; shift ;;
+    --writer-window) writer_window="${2:-900}"; shift 2 ;;
+    -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "error: 未知参数 $1" >&2; exit 2 ;;
+  esac
+done
+[[ "$writer_window" =~ ^[0-9]+$ ]] || { echo "error: --writer-window 必须是秒数" >&2; exit 2; }
+
+CONF="${HARNESS_CONF:-$HARNESS_ROOT/features/harness.conf}"
+# shellcheck disable=SC1090
+[[ -f "$CONF" ]] && source "$CONF"
+ROOTS_TSV="$(query_roots_tsv)"
+
+fails=0; warns=0
+ok()   { printf '[ OK ] %s\n' "$*"; }
+warn() { printf '[WARN] %s\n' "$*"; warns=$((warns + 1)); }
+fail() { printf '[FAIL] %s\n' "$*"; fails=$((fails + 1)); }
+info() { printf '       %s\n' "$*"; }
+
+if [[ ! -f "$ROOTS_TSV" ]]; then
+  echo "[FAIL] 路由表缺失：$ROOTS_TSV（先跑 cg-roots sync）"
+  echo 'RESULT INCOMPLETE'
+  exit 3
+fi
+
+stat_bytes() {
+  stat -c %s "$1" 2>/dev/null || stat -f %z "$1" 2>/dev/null || echo 0
+}
+
+rel_of() {
+  local p="$1"
+  p="${p#"$HARNESS_ROOT"/}"
+  p="${p//\\//}"
+  while [[ "$p" == */ && "$p" != "/" ]]; do p="${p%/}"; done
+  printf '%s\n' "$p"
+}
+
+size_mb() { echo $(( $(stat_bytes "$1") / 1048576 )); }
+
+# ---- 1. 路由表与注册库 ----
+declare -A registered=()
+declare -a leaves=()
+while IFS=$'\t' read -r dir _tag _db _langs _dbroot || [[ -n "${dir:-}" ]]; do
+  [[ -z "${dir:-}" || "$dir" == \#* ]] && continue
+  dir="$(rel_of "$dir")"
+  [[ -n "${registered[$dir]:-}" ]] && continue
+  registered[$dir]=1
+  leaves+=("$dir")
+done < "$ROOTS_TSV"
+
+(( ${#leaves[@]} > 0 )) || { echo "[FAIL] 路由表没有叶子库"; echo 'RESULT INCOMPLETE'; exit 3; }
+ok "路由表：${#leaves[@]} 个叶子库"
+
+# SMB 标记决定 Windows guard 走只读适配器还是本地可写 serve。
+if [[ -f "$HARNESS_ROOT/features/.harness/.smb-tree" ]]; then
+  ok "SMB 标记存在（features/.harness/.smb-tree；Windows guard 走只读适配器）"
+else
+  warn "缺少 features/.harness/.smb-tree：Windows guard 会把本树当成本地盘（可写），SMB 树必须保留该标记"
+fi
+
+declare -A size_exempt=()
+for r in "${CG_SIZE_EXCEPTIONS[@]-}"; do
+  [[ -n "${r:-}" ]] && size_exempt["$(rel_of "$r")"]=1
+done
+
+missing=0; oversize=0; oversize_exempt=0; soft=0
+for r in "${leaves[@]}"; do
+  db="$HARNESS_ROOT/$r/.codegraph/codegraph.db"
+  if [[ ! -f "$db" ]]; then
+    fail "库缺失：$r（先跑 cg-build-server）"
+    missing=$((missing + 1))
+    continue
+  fi
+  mb="$(size_mb "$db")"
+  if (( mb > 1024 )); then
+    if [[ -n "${size_exempt[$r]:-}" ]]; then
+      info "体量例外：$r ${mb}MB > 1024MB（harness.conf:CG_SIZE_EXCEPTIONS）"
+      oversize_exempt=$((oversize_exempt + 1))
+    else
+      fail "库超硬红线：$r ${mb}MB > 1024MB"
+      oversize=$((oversize + 1))
+    fi
+  elif (( mb > 512 )); then
+    warn "库超建议目标：$r ${mb}MB > 512MB（未超 1024MB）"
+    soft=$((soft + 1))
+  fi
+done
+(( missing + oversize + soft + oversize_exempt == 0 )) && ok "注册库存在且体量达标"
+
+# ---- 2. 游离 / 嵌套 .codegraph ----
+# 默认：每个注册库内部 + 树根 3 层；--deep：整树 8 层。
+declare -a scan_dirs=("$HARNESS_ROOT")
+for r in "${leaves[@]}"; do scan_dirs+=("$HARNESS_ROOT/$r"); done
+
+declare -a cgdirs=()
+if (( deep == 1 )); then
+  mapfile -t cgdirs < <(
+    timeout 180 find "$HARNESS_ROOT" -maxdepth 8 -type d -name .codegraph \
+      -not -path "$HARNESS_ROOT/out/*" \
+      -not -path "$HARNESS_ROOT/prebuilts/*" \
+      -not -path "$HARNESS_ROOT/rockdev/*" \
+      -not -path "$HARNESS_ROOT/IMAGE/*" \
+      -not -path "$HARNESS_ROOT/build/*" \
+      -not -path "$HARNESS_ROOT/features/.harness/.state/*" \
+      -not -path "$HARNESS_ROOT/features/.harness.bak*" \
+      2>/dev/null
+  )
+else
+  mapfile -t cgdirs < <(
+    {
+      timeout 60 find "$HARNESS_ROOT" -maxdepth 3 -type d -name .codegraph \
+        -not -path "$HARNESS_ROOT/out/*" \
+        -not -path "$HARNESS_ROOT/prebuilts/*" \
+        -not -path "$HARNESS_ROOT/rockdev/*" \
+        -not -path "$HARNESS_ROOT/IMAGE/*" \
+        -not -path "$HARNESS_ROOT/build/*" \
+        -not -path "$HARNESS_ROOT/features/.harness/.state/*" \
+        -not -path "$HARNESS_ROOT/features/.harness.bak*" \
+        2>/dev/null
+      for r in "${leaves[@]}"; do
+        timeout 60 find "$HARNESS_ROOT/$r" -type d -name .codegraph 2>/dev/null
+      done
+    } | sort -u
+  )
+fi
+
+stray=0; nested=0
+for cg in "${cgdirs[@]}"; do
+  [[ -d "$cg" ]] || continue
+  parent="$(rel_of "$(dirname "$cg")")"
+  if [[ -n "${registered[$parent]:-}" ]]; then
+    continue   # 注册库自己的 .codegraph
+  fi
+  # 是否位于某个注册库内部（嵌套库）
+  owner=""
+  for r in "${leaves[@]}"; do
+    if [[ "$parent" == "$r"/* ]]; then owner="$r"; break; fi
+  done
+  mb="$(size_mb "$cg/codegraph.db" 2>/dev/null || echo 0)"
+  if [[ -n "$owner" ]]; then
+    warn "嵌套索引：$parent/.codegraph（在注册库 $owner 内，${mb}MB；会被 projectPath 误命中）"
+    info "  处理：停掉写入方后移到 features/.harness/.state/quarantine-*/，不要留在树内"
+    nested=$((nested + 1))
+  else
+    warn "游离索引：$parent/.codegraph（未登记，${mb}MB）"
+    info "  处理：确认无进程使用后移出树；Windows 端改用 codegraph-mcp-guard"
+    stray=$((stray + 1))
+  fi
+done
+(( stray + nested == 0 )) && ok "未发现游离/嵌套 .codegraph"
+
+# ---- 3. Windows 在 SMB 上写索引的证据 ----
+# 事件序列：Listening -> File watcher active -> (error) -> Shutting down。
+# 以最后一条 watcher/shutdown 事件为准；再用 .codegraph 内最新文件 mtime
+# 区分“仍在写”和“历史记录”。daemon 空闲 5 分钟退出，窗口默认 15 分钟。
+now="$(date +%s)"
+writer_bad=0; writer_stale=0; writer_seen=0
+for cg in "${cgdirs[@]}"; do
+  [[ -d "$cg" ]] || continue
+  log="$cg/daemon.log"
+  [[ -f "$log" ]] || continue
+  last_event="$(grep -E '\[CodeGraph MCP\] File watcher (active|disabled)|\[CodeGraph daemon\] Shutting down' "$log" 2>/dev/null | tail -n 1)"
+  [[ -n "$last_event" ]] || continue
+  parent="$(rel_of "$(dirname "$cg")")"
+
+  if [[ "$last_event" == *"Shutting down"* || "$last_event" == *"File watcher disabled"* ]]; then
+    info "watcher 已停止：$parent（最后事件 $(fmt_epoch "$(stat_mtime "$log")")）"
+    continue
+  fi
+  [[ "$last_event" == *"File watcher active for "* ]] || continue
+
+  target="${last_event##*File watcher active for }"
+  target="${target%% *}"
+  newest=0
+  for f in "$cg/codegraph.db" "$cg/codegraph.db-wal" "$cg/codegraph.db-shm" \
+           "$cg/daemon.pid" "$cg/writer.pid" "$log"; do
+    [[ -e "$f" ]] || continue
+    m="$(stat_mtime "$f" || echo 0)"
+    (( m > newest )) && newest=$m
+  done
+  age=$(( now - newest ))
+  (( age > 86400 )) && { info "watcher 历史记录超过 24h，忽略：$parent"; continue; }
+
+  case "$target" in
+    [A-Za-z]:*|\\\\*)
+      if (( age <= writer_window )); then
+        fail "SMB 写入证据：$parent/.codegraph 的 watcher 指向 Windows 路径 $target（最近文件活动 ${age}s 前）"
+        info "  Windows 端仍在用 codegraph serve --mcp；改用 codegraph-mcp-guard 并关闭旧会话"
+        writer_bad=$((writer_bad + 1))
+      else
+        warn "历史 SMB 写入证据：$parent/.codegraph 的 watcher 曾指向 $target（已静默 $((age / 60)) 分钟）"
+        info "  如确认旧会话已关闭可忽略；清理嵌套/游离库前先确认无 Windows 进程占用"
+        writer_stale=$((writer_stale + 1))
+      fi
+      ;;
+    *)
+      info "watcher active：$parent（本机路径 $target，非 SMB 违规）"
+      writer_seen=$((writer_seen + 1))
+      ;;
+  esac
+done
+(( writer_bad + writer_stale > 0 )) || ok "未发现 Windows 在 SMB 上开 watcher 的近期证据"
+
+# ---- 4. 路由表 langs 维护状态 ----
+unknown_langs="$(awk -F'\t' '!/^#/ && NF>=5 && $4=="unknown" {n++} END {print n+0}' "$ROOTS_TSV")"
+if (( unknown_langs > 0 )); then
+  warn "路由表 ${unknown_langs}/${#leaves[@]} 个库的 langs=unknown（会诱导 agent 跑昂贵的 cg-assert langs）"
+  info "  处理：服务器上跑一次 cg-roots sync --langs"
+else
+  ok "路由表 langs 已实测"
+fi
+
+# ---- 5. 适配器冒烟：tools/list 必须且只暴露 codegraph_explore ----
+if (( skip_adapter == 0 )); then
+  if command -v node >/dev/null 2>&1; then
+    adapter_out="$(
+      printf '%s\n' \
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' \
+        '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+        | timeout 15 node "$SCRIPT_DIR/codegraph-smb-mcp" --root "$HARNESS_ROOT" 2>/dev/null
+    )"
+    if printf '%s' "$adapter_out" | grep -q '"codegraph_explore"'; then
+      ok "SMB 适配器 tools/list 正常（codegraph_explore）"
+    else
+      fail "SMB 适配器 tools/list 冒烟失败（检查 node / 脚本权限）"
+    fi
+  else
+    info "跳过适配器冒烟：本机无 node"
+  fi
+fi
+
+echo "SUMMARY leaves=${#leaves[@]} missing=$missing oversize=$oversize soft=$soft stray=$stray nested=$nested writer_bad=$writer_bad writer_stale=$writer_stale"
+if (( fails > 0 )); then
+  echo 'RESULT FAIL'
+  exit 1
+fi
+if (( warns > 0 )); then
+  echo 'RESULT WARN'
+  (( strict == 1 )) && exit 1
+  exit 0
+fi
+echo 'RESULT PASS'
+exit 0

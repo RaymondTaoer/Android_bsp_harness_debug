@@ -39,9 +39,9 @@
 | 任何代码检索、调用链、影响面 | skill `codegraph-nav` |
 | 决定编什么、编完怎么判成功 | 上方"构建决策"表 + `verify-build` |
 | 要上机部署/验收 | skill `deploy-and-accept`（需显式授权 + `ANDROID_SERIAL`） |
-| 写源码前 | `bash features/.harness/bin/check-drift <FEATURE>` |
-| 交付前 | `bash features/<FEATURE>/verify-<FEATURE>.sh` |
-| 会话开始接续上一轮 | `bash features/.harness/bin/handoff show <FEATURE>`（skill `handoff`） |
+| 首次写源码前 | `bash features/.harness/bin/check-drift <FEATURE>`（同一任务一次） |
+| 涉及 feature 行为/证据的交付前 | `bash features/<FEATURE>/verify-<FEATURE>.sh`（不要对无关小改动重复跑） |
+| 跨会话续接或跨主机交接 | `bash features/.harness/bin/handoff show <FEATURE>`（skill `handoff`） |
 | 一轮收尾 / 上下文将满 | `bash features/.harness/bin/handoff new <FEATURE> --note … --blocker … --next …` + `handoff check` |
 
 ## D. 证据与终结
@@ -52,9 +52,10 @@
 |---|---|---|
 | `RESULT PASS` | 全部必需断言通过，无 SKIP | 0 |
 | `RESULT FAIL` | 任一断言失败或查询失败 | 非 0 |
-| `RESULT INCOMPLETE` | 环境未就绪（无设备/未构建/库过期或损坏/功能断言未定义） | 非 0 |
+| `RESULT INCOMPLETE` | 环境未就绪（无设备/未构建/库缺失或查询失败/功能断言未定义） | 非 0 |
 
-- 查询失败不得当成"不存在"；缺数据不得当成空结果通过；
+- `stale` 库仍可有限查询，但近期改动必须用 ripgrep/源码复核；真实查询失败不得当成"不存在"；
+- 缺数据不得当成空结果通过；
 - `--demo` 只用于离线自测，不得作为验收证据；`--allow-skip` 只允许与 `--demo` 连用；
 - 共享资源串行：同一 `out/` 的构建、同一设备的操作。
 

@@ -34,8 +34,18 @@ case "$client" in
   *) echo "error: --client 只支持 claude|opencode|all" >&2; exit 2 ;;
 esac
 
+# 目录内容哈希。注意：Git Bash 上 `xargs -0 sha256sum` / `find -exec` 都会报
+# "environment is too large for exec()" 并输出空流，sha256(空)=e3b0…
+# 导致两侧哈希一致的**假 skip**（实测 2026-12-02）——故用 bash 循环逐文件哈希
+# （shell 直接 spawn 正常，只有 find/xargs 的 exec 会炸），并把空哈希当失败显式报错。
+EMPTY_HASH='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 dir_hash() {
-  ( cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 2>/dev/null | sha256sum | cut -d' ' -f1 )
+  (
+    cd "$1" 2>/dev/null || exit 1
+    while IFS= read -r f; do
+      [[ -n "$f" ]] && sha256sum "$f" 2>/dev/null
+    done < <(find . -type f 2>/dev/null)
+  ) | sort | sha256sum | cut -d' ' -f1
 }
 
 [[ -d "$SKILLS_SRC" ]] || { echo "error: 缺少 $SKILLS_SRC" >&2; exit 2; }
@@ -51,6 +61,11 @@ for t in "${targets[@]}"; do
     [[ -f "$src/SKILL.md" ]] || continue
     dst="$dst_root/$name"
     h="$(dir_hash "$src")"
+    if [[ "$h" == "$EMPTY_HASH" ]]; then
+      echo "error: dir_hash 计算失败（空哈希），拒绝跳过 $t/$name" >&2
+      failed=$((failed + 1))
+      continue
+    fi
     if [[ -d "$dst" ]]; then
       if [[ -f "$dst/.harness-src-hash" ]] && [[ "$(cat "$dst/.harness-src-hash" 2>/dev/null)" == "$h" ]]; then
         skipped=$((skipped + 1))

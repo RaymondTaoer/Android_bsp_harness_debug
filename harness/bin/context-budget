@@ -83,34 +83,37 @@ warn=0
 w() { printf -- '- WARN  %s\n' "$1"; warn=1; }
 p() { printf -- '- PASS  %s\n' "$1"; }
 
-rootfile=""
+rootfiles=()
 for name in AGENTS.md CLAUDE.md; do
-  [[ -f "$HARNESS_ROOT/$name" ]] && { rootfile="$HARNESS_ROOT/$name"; break; }
+  [[ -f "$HARNESS_ROOT/$name" ]] && rootfiles+=("$HARNESS_ROOT/$name")
 done
 
-if [[ -z "$rootfile" ]]; then
+if (( ${#rootfiles[@]} == 0 )); then
   w '树根没有 AGENTS.md / CLAUDE.md：模型不知道事实源在哪，容易凭记忆猜库'
 else
-  lines=$(wc -l < "$rootfile" | tr -d ' ')
-  if (( lines > maxlines )); then
-    w "$(basename "$rootfile") ${lines} 行 > ${maxlines} 行目标；把命令表/库清单/长解释下沉到 skills"
-  else
-    p "$(basename "$rootfile") ${lines} 行 ≤ ${maxlines} 行"
-  fi
-  if grep -qE '[0-9]+ 个 (互不重叠|L2/L3)|drivers/\{|一级目录各一个库' "$rootfile"; then
-    w '疑似内嵌库清单（库会随配置变化，写死就会过期）；改用 `cg-route --list` 指针'
-  else
-    p '未内嵌库清单'
-  fi
-  cmds=$(awk '/^```bash/{on=1;next} /^```/{on=0} on && /^(bash |[a-z-]+ )/{n++} END{print n+0}' "$rootfile")
-  if (( cmds >= 8 )); then
-    w "内嵌 ${cmds} 行命令表；命令细节放 docs/USAGE.md 与 skills，根文件只留「去哪查」"
-  else
-    p "命令块 ${cmds} 行，未堆命令表"
-  fi
-  if grep -q 'cg-route' "$rootfile"; then p '写了库归属事实源指针 cg-route'; else w '没有 cg-route 指针，模型可能凭目录名猜 projectPath'; fi
-  if grep -q 'INCOMPLETE' "$rootfile"; then p '保留了 INCOMPLETE ≠ PASS 的纪律'; else w '未写 INCOMPLETE 纪律，容易把「无法判定」讲成「没问题」'; fi
-  if grep -q 'handoff' "$rootfile"; then p '写了跨会话接力入口'; else printf -- '- INFO  未写 handoff 入口（可选）\n'; fi
+  for rootfile in "${rootfiles[@]}"; do
+    name="$(basename "$rootfile")"
+    lines=$(wc -l < "$rootfile" | tr -d ' ')
+    if (( lines > maxlines )); then
+      w "$name ${lines} 行 > ${maxlines} 行目标；把命令表/库清单/长解释下沉到 skills"
+    else
+      p "$name ${lines} 行 ≤ ${maxlines} 行"
+    fi
+    if grep -qE '[0-9]+ 个 (互不重叠|L2/L3)|drivers/\{|一级目录各一个库' "$rootfile"; then
+      w "$name 疑似内嵌库清单；改用 \`cg-route --list\` 指针"
+    else
+      p "$name 未内嵌库清单"
+    fi
+    cmds=$(awk '/^```bash/{on=1;next} /^```/{on=0} on && /^(bash |[a-z-]+ )/{n++} END{print n+0}' "$rootfile")
+    if (( cmds >= 8 )); then
+      w "$name 内嵌 ${cmds} 行命令表；命令细节放 docs/USAGE.md 与 skills"
+    else
+      p "$name 命令块 ${cmds} 行，未堆命令表"
+    fi
+    if grep -q 'cg-route' "$rootfile"; then p "$name 写了库归属事实源指针"; else w "$name 没有 cg-route 指针"; fi
+    if grep -q 'INCOMPLETE' "$rootfile"; then p "$name 保留了 INCOMPLETE ≠ PASS 纪律"; else w "$name 未写 INCOMPLETE 纪律"; fi
+    if grep -q 'handoff' "$rootfile"; then p "$name 写了跨会话接力入口"; else printf -- '- INFO  %s 未写 handoff 入口（可选）\n' "$name"; fi
+  done
 fi
 
 printf '\n## 建议\n\n'

@@ -1,0 +1,427 @@
+#!/usr/bin/env node
+"use strict";
+
+// Read-only MCP facade for a source tree exposed through SMB.
+//
+// 设计约束（与根 CLAUDE.md §2/§3 对齐）：
+//   1. 服务根是整个项目；每次 tools/call 必须带叶子库 projectPath。
+//   2. projectPath 必须**恰好等于**路由表里的一个叶子库根：
+//      子目录、嵌套库（如 drivers/media/i2c）、未登记目录一律拒绝。
+//      原因：codegraph 会接受任意带 .codegraph 的目录；嵌套库往往是旧的
+//      残缺索引，静默返回空/过期结果比报错更危险（2026-12-03 实测）。
+//   3. 适配器只做查询：绝不执行 init / sync / index，也不启动 watcher。
+//   4. 上游默认只暴露 codegraph_explore；其余分析用 CLI（callers/impact/...），
+//      避免为 7 个额外工具定义付常驻 token。
+//
+// 环境变量：
+//   HARNESS_ROOTS_TSV              路由表路径（默认 <tree>/features/.harness/codegraph-roots.tsv）
+//   CODEGRAPH_MCP_TOOL_TIMEOUT_MS  单次查询超时，默认 240000（小于 Claude 的 300000）
+//   HARNESS_MCP_MAX_OUTPUT_BYTES   单次返回硬上限，默认 65536 字节
+//   HARNESS_MCP_EXPLORE_MAX_CHARS  透传给 codegraph explore 的输出预算，默认 20000
+//   HARNESS_TREE_ROOT              强制服务根（等同 --root）
+
+const childProcess = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const readline = require("node:readline");
+
+const argv = process.argv.slice(2);
+let treeRootArg = "";
+let rootsTsvArg = "";
+for (let i = 0; i < argv.length; i += 1) {
+  const a = argv[i];
+  if (a === "--root" && argv[i + 1]) {
+    treeRootArg = argv[i + 1];
+    i += 1;
+  } else if (a === "--roots-tsv" && argv[i + 1]) {
+    rootsTsvArg = argv[i + 1];
+    i += 1;
+  } else if (a === "-h" || a === "--help") {
+    process.stderr.write(
+      "usage: codegraph-smb-mcp [--root <tree>] [--roots-tsv <file>]\n"
+    );
+    process.exit(0);
+  }
+}
+
+// 从 cwd 向上找 harness 树根。这样即使客户端在叶子目录启动、又没有 --root，
+// 也能拿到整棵树的根（而不是把叶子目录当成服务根）。
+function findTreeRoot(start) {
+  let cur = path.resolve(start);
+  for (let i = 0; i < 12; i += 1) {
+    if (fs.existsSync(path.join(cur, "features", ".harness", "bin", "codegraph-smb-mcp"))) {
+      return cur;
+    }
+    if (fs.existsSync(path.join(cur, "features", ".harness", "codegraph-roots.tsv"))) {
+      return cur;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return "";
+}
+
+const explicitRoot = treeRootArg || process.env.HARNESS_TREE_ROOT || "";
+const treeRoot = path.resolve(explicitRoot || findTreeRoot(process.cwd()) || process.cwd());
+
+const rootsTsv =
+  rootsTsvArg ||
+  process.env.HARNESS_ROOTS_TSV ||
+  path.join(treeRoot, "features", ".harness", "codegraph-roots.tsv");
+
+const isWindows = process.platform === "win32";
+const toolTimeout = toPositiveInt(process.env.CODEGRAPH_MCP_TOOL_TIMEOUT_MS, 240000);
+
+// ---------------------------------------------------------------- route table
+
+let routeCache = { mtimeMs: -1, roots: null };
+
+function toPositiveInt(raw, fallback) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback;
+}
+
+function normRel(p) {
+  let r = String(p).replace(/\\/g, "/").replace(/\/+$/, "");
+  return isWindows ? r.toLowerCase() : r;
+}
+
+function loadRoutes() {
+  let st;
+  try {
+    st = fs.statSync(rootsTsv);
+  } catch {
+    return null;
+  }
+  if (routeCache.roots && routeCache.mtimeMs === st.mtimeMs) return routeCache.roots;
+  let text;
+  try {
+    text = fs.readFileSync(rootsTsv, "utf8").replace(/\r/g, "");
+  } catch {
+    return null;
+  }
+  const roots = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    const cols = line.split("\t");
+    if (cols.length < 5) continue;
+    const dir = normRel(cols[0]);
+    const dbRoot = normRel(cols[4] || cols[0]);
+    if (dir) roots.push({ dir, dbRoot, raw: cols[0] });
+  }
+  routeCache = { mtimeMs: st.mtimeMs, roots };
+  return roots;
+}
+
+function resolveProject(projectPath) {
+  if (typeof projectPath !== "string" || !projectPath.trim()) {
+    throw new Error("projectPath is required; use cg-route to resolve the leaf library");
+  }
+  const resolved = path.resolve(treeRoot, projectPath);
+  const rel = path.relative(treeRoot, resolved).replace(/\\/g, "/");
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`projectPath is outside the project root: ${projectPath}`);
+  }
+  const roots = loadRoutes();
+  if (!roots) {
+    throw new Error(
+      `route table missing: ${rootsTsv}. Run "cg-roots sync" on the server; ` +
+        "SMB clients must not guess leaf libraries."
+    );
+  }
+  const relN = normRel(rel);
+  let best = null;
+  for (const r of roots) {
+    if (relN === r.dir || relN.startsWith(r.dir + "/")) {
+      if (!best || r.dir.length > best.dir.length) best = r;
+    }
+  }
+  if (!best) {
+    const known = roots.slice(0, 8).map((r) => r.raw).join(", ");
+    throw new Error(
+      `unregistered path: ${rel}. Use cg-route; registered leaves include: ${known} ...`
+    );
+  }
+  if (relN !== best.dir) {
+    throw new Error(
+      `projectPath must be the leaf-library root "${best.raw}", not "${rel}". ` +
+        `Subdirectories and nested .codegraph indexes are rejected: ` +
+        `pass projectPath=${path.join(treeRoot, best.raw)}`
+    );
+  }
+  const db = path.join(resolved, ".codegraph", "codegraph.db");
+  if (!fs.existsSync(db)) {
+    throw new Error(
+      `CodeGraph index not found for leaf "${best.raw}": ${db}. ` +
+        "The server must build it first (cg-build-server)."
+    );
+  }
+  return { resolved, root: best.raw, db };
+}
+
+// ---------------------------------------------------------------- CLI bridge
+
+function codegraphCommand() {
+  if (process.platform !== "win32") {
+    return { command: "codegraph", prefix: [] };
+  }
+  const candidates = [
+    process.env.CODEGRAPH_CLI_SHIM,
+    path.join(process.env.APPDATA || "", "npm", "node_modules",
+      "@colbymchenry", "codegraph", "npm-shim.js"),
+    path.join(process.env.USERPROFILE || "", "AppData", "Roaming", "npm",
+      "node_modules", "@colbymchenry", "codegraph", "npm-shim.js"),
+  ].filter(Boolean);
+  const shim = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!shim) {
+    throw new Error("codegraph npm shim not found; set CODEGRAPH_CLI_SHIM");
+  }
+  return { command: process.execPath, prefix: [shim] };
+}
+
+function killTree(child) {
+  if (!child || child.killed || !child.pid) return;
+  if (process.platform === "win32") {
+    childProcess.spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"],
+      { stdio: "ignore", windowsHide: true });
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
+function childEnv() {
+  const env = {
+    ...process.env,
+    CODEGRAPH_NO_DAEMON: "1",
+    CODEGRAPH_NO_WATCH: "1",
+  };
+  if (!env.CODEGRAPH_EXPLORE_MAX_CHARS) {
+    env.CODEGRAPH_EXPLORE_MAX_CHARS = process.env.HARNESS_MCP_EXPLORE_MAX_CHARS || "20000";
+  }
+  return env;
+}
+
+function buildCliCall(tool, args, project) {
+  const cli = codegraphCommand();
+  const base = [...cli.prefix];
+
+  if (tool === "codegraph_explore") {
+    if (typeof args.query !== "string" || !args.query.trim()) {
+      throw new Error("query is required");
+    }
+    const call = [...base, "explore", "-p", project];
+    const rawMax = Number(args.maxFiles);
+    const maxFiles = Number.isFinite(rawMax) ? Math.max(1, Math.min(20, Math.trunc(rawMax))) : 2;
+    call.push("--max-files", String(maxFiles), args.query);
+    return { command: cli.command, args: call, cwd: project };
+  }
+
+  // 默认只暴露 explore；其余工具给出可执行的 CLI 替代，而不是一句 unknown tool。
+  const hints = {
+    codegraph_search: `codegraph query -p "${project}" -l 20 "<symbol>"`,
+    codegraph_node: `codegraph node -p "${project}" "<symbol>"`,
+    codegraph_callers: `codegraph callers -p "${project}" "<symbol>"`,
+    codegraph_callees: `codegraph callees -p "${project}" "<symbol>"`,
+    codegraph_impact: `codegraph impact -p "${project}" "<symbol>"`,
+    codegraph_files: `codegraph files -p "${project}"`,
+    codegraph_status: `codegraph status "${project}"`,
+  };
+  const hint = hints[tool];
+  if (hint) {
+    throw new Error(
+      `${tool} is not exposed over SMB (read-only adapter serves codegraph_explore only). ` +
+        `Use the CLI form on this host: ${hint}`
+    );
+  }
+  throw new Error(`unknown tool: ${tool}`);
+}
+
+function runCli(command, cliArgs, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = childProcess.spawn(command, cliArgs, {
+      cwd,
+      env: childEnv(),
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      // POSIX: 独立进程组，超时可整组回收
+      detached: process.platform !== "win32",
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      killTree(child);
+      reject(new Error(
+        `codegraph timed out after ${toolTimeout}ms. ` +
+          "This is an environment problem, not a missing symbol: " +
+          "fall back to ripgrep or narrow the query."
+      ));
+    }, toolTimeout);
+
+    child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+    child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+    child.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) resolve({ stdout, stderr });
+      else reject(new Error((stderr || stdout || `codegraph exited ${code}`).trim()));
+    });
+  });
+}
+
+function looksBusy(text) {
+  return /\bbusy\b[\s\S]{0,40}\bretry\b/i.test(text) || /query pool is busy/i.test(text);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function capOutput(text) {
+  const cap = toPositiveInt(process.env.HARNESS_MCP_MAX_OUTPUT_BYTES, 65536);
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= cap) return text;
+  let cut = buf.subarray(0, cap).toString("utf8").replace(/�+$/, "");
+  return (
+    cut +
+    `\n\n[harness] output truncated at ${cap} bytes. ` +
+    "Narrow the query, lower maxFiles, or use cg-slice for the target symbol."
+  );
+}
+
+async function runTool(tool, args) {
+  const project = resolveProject(args.projectPath).resolved;
+  const call = buildCliCall(tool, args, project);
+  let result = await runCli(call.command, call.args, call.cwd);
+  if (looksBusy(result.stdout)) {
+    // 上游 query pool 45s 软超时会返回 SUCCESS 形状的 busy 提示；重试一次，
+    // 仍失败就明确报错，绝不把它当查询结果交给模型。
+    await sleep(400 + Math.floor(Math.random() * 400));
+    result = await runCli(call.command, call.args, call.cwd);
+    if (looksBusy(result.stdout)) {
+      throw new Error(
+        "codegraph query pool is busy (busy, retry). This is INCOMPLETE, not an empty result. " +
+          "Retry later or use ripgrep for this query."
+      );
+    }
+  }
+  return capOutput(result.stdout);
+}
+
+// ---------------------------------------------------------------- MCP
+
+function send(message) {
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+function reply(id, result) {
+  send({ jsonrpc: "2.0", id, result });
+}
+
+function replyError(id, code, message) {
+  send({ jsonrpc: "2.0", id, error: { code, message } });
+}
+
+const tools = [{
+  name: "codegraph_explore",
+  description:
+    "Explore one indexed leaf library. projectPath is required and must be " +
+    "exactly the absolute leaf root returned by cg-route (not a subdirectory).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "Symbol names, file names, or a focused question." },
+      projectPath: { type: "string", description: "Absolute leaf-library path from cg-route." },
+      maxFiles: {
+        type: "number", minimum: 1, maximum: 20,
+        description: "Maximum source files to include (default 2).",
+      },
+    },
+    required: ["query", "projectPath"],
+    additionalProperties: false,
+  },
+}];
+
+async function handle(message) {
+  const { id, method, params = {} } = message;
+  if (method === "initialize") {
+    reply(id, {
+      protocolVersion: params.protocolVersion || "2024-11-05",
+      capabilities: { tools: {} },
+      serverInfo: { name: "codegraph-smb", version: "1.1.0" },
+    });
+    return;
+  }
+  if (method === "ping") {
+    reply(id, {});
+    return;
+  }
+  if (method === "tools/list") {
+    reply(id, { tools });
+    return;
+  }
+  if (method === "tools/call") {
+    const name = params.name;
+    if (!tools.some((t) => t.name === name)) {
+      const cliHints = {
+        codegraph_search: 'codegraph query -p "<leaf>" -l 20 "<symbol>"',
+        codegraph_node: 'codegraph node -p "<leaf>" "<symbol>"',
+        codegraph_callers: 'codegraph callers -p "<leaf>" "<symbol>"',
+        codegraph_callees: 'codegraph callees -p "<leaf>" "<symbol>"',
+        codegraph_impact: 'codegraph impact -p "<leaf>" "<symbol>"',
+        codegraph_files: 'codegraph files -p "<leaf>"',
+        codegraph_status: 'codegraph status "<leaf>"',
+      };
+      const hint = cliHints[name];
+      replyError(
+        id,
+        -32602,
+        hint
+          ? `${name} is not exposed over SMB. Use the CLI on this host: ${hint}`
+          : `unknown tool: ${name}`
+      );
+      return;
+    }
+    try {
+      const text = await runTool(name, params.arguments || {});
+      reply(id, { content: [{ type: "text", text }], isError: false });
+    } catch (error) {
+      reply(id, {
+        content: [{ type: "text", text: String(error.message || error) }],
+        isError: true,
+      });
+    }
+    return;
+  }
+  if (id !== undefined) {
+    replyError(id, -32601, `method not found: ${method}`);
+  }
+}
+
+const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => {
+  if (!line.trim()) return;
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch (error) {
+    process.stderr.write(`invalid MCP message: ${error.message}\n`);
+    return;
+  }
+  if (message.id === undefined) return;
+  handle(message).catch((error) => replyError(message.id, -32603, String(error.message || error)));
+});

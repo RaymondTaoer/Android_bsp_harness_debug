@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: 跨会话接力卡。用于新会话开始要接续上一次调查、长 bug hunt 收尾、上下文即将耗尽、给子代理写 brief，以及需要把「做了什么/怎么验证/改了哪些文件/当前阻塞/下一步」固定成可复核文件的场合。不适用于判定验收结果（那是 verify-<feature>.sh 的职责）。
+description: 跨会话接力卡。用于新会话开始要接续上一次调查、长 bug hunt 收尾、上下文即将耗尽、给子代理写 brief，以及需要把「做了什么/怎么验证/改了哪些文件/当前阻塞/下一步/实验设计」固定成可复核文件的场合。不适用于判定验收结果（那是 verify-<feature>.sh 的职责）。
 ---
 
 # handoff：跨会话接力
@@ -34,22 +34,27 @@ AOSP 规模的长调查会积累失败假设、半读的文件、成堆调试日
 # 新会话开始
 bash features/.harness/bin/handoff show <feature>
 
-# 一轮收尾（三段 HUMAN 必须显式给）
+# 一轮收尾（三段 HUMAN 必须显式给；改码上机/全量编译前另填实验设计）
 bash features/.harness/bin/handoff new <feature> \
   --note '定位到 4G_PWRON 与 4G_RST 被接插件符号误并，已改 cg-slice 锚点校验' \
   --blocker '无' \
-  --next '跑 features/<feature>/verify-<feature>.sh 看 STATIC 段；若 SKIP 先 sync 库'
+  --next '跑 features/<feature>/verify-<feature>.sh 看 STATIC 段；若 SKIP 先 sync 库' \
+  --hypothesis '接插件符号误并导致复位被拉低' \
+  --variable '仅拆开 4G_PWRON / 4G_RST 符号' \
+  --falsifier '拆开后 4G 仍无法注册，则否定符号误并假设' \
+  --refute-n 1 --budget 5
 
 # 中途只刷新自动段（不动人工段）
 bash features/.harness/bin/handoff capture <feature>
 
-# 收尾自检
+# 收尾自检（实验设计未填只 WARN；要强制用 --require-experiment）
 bash features/.harness/bin/handoff check <feature>
 ```
 
 首次使用先 `handoff init <feature>`；`handoff list` 看哪些 feature 有接力卡。
+全量编译前先 `bash features/.harness/bin/pre-build-check`（见该脚本头注释）。
 
-## 五段形状
+## 五段 + 实验设计
 
 | 段 | 谁填 | 含义 |
 |---|---|---|
@@ -58,9 +63,21 @@ bash features/.harness/bin/handoff check <feature>
 | 3. 改了哪些文件 | AUTO | 按 `repos.tsv` 的根分别列 git 状态 |
 | 4. 当前阻塞 | **HUMAN** | 现象 + 复现命令 + 已排除的假设；没有就写「无」 |
 | 5. 下一步 | **HUMAN** | 具体动作 + 文件路径 + 判定标准 |
+| 6. 实验设计 | **HUMAN** | **假设 / 变量 / 证伪 / 反驳计数 / 反驳预算 / 换层状态**——改码进入全量编译或上机前必填 |
 
 `handoff capture` 只替换 AUTO 段，HUMAN 段逐字保留；`handoff new` 把上一份
 归档成 `handoff-NNN.md` 再建新的，编号不复用。
+
+### 实验设计字段（单变量 + 可证伪 + 反驳预算）
+
+| 字段 | 要求 |
+|---|---|
+| 假设 | 可证伪的一句：什么坏了、为何本改动能解释 |
+| 变量 | **本轮只动的一个东西**；多于一个先拆开 |
+| 证伪 | 先写死「什么结果出现即否定本假设」，再动手 |
+| 反驳计数 | 本症状第 N 次被推翻；**N≥3 必须换层再搜**，禁止同层第 4 次微调 |
+| 反驳预算 | 轻 hunt=5 / 重 hunt=15（与会话 ≤2h 预算并行记账）；**超预算只交「已排除清单」**，不再硬撑 |
+| 换层状态 | N≥3 时强制换层：驱动 → DT/时钟/电源域 → 加载顺序/overlay → 供电/硬件；本层结论只写「已排除」 |
 
 ## 纪律（必须遵守）
 
@@ -77,6 +94,14 @@ bash features/.harness/bin/handoff check <feature>
    如实报告。需要跨人/跨机器接力时设 `HANDOFF_DIR` 指向一个**未被忽略**的
    独立仓内路径（例如 `debugdoc/handoff`）。别假装它会被版本控制带走。
 6. 一份 handoff 只描述一轮；不要在同一份里追加流水账，用 `new` 开新的。
+7. **实验设计未填不挡 check（默认 WARN）**，但改码进入全量编译或上机验证前必须填全；
+   需要硬门禁时用 `handoff check --require-experiment` 或 `HANDOFF_REQUIRE_EXPERIMENT=1`。
+8. **反驳预算与换层**：`--refute-n`≥3 时 `check` 强制要求换层状态已记录；
+   反驳计数超 `--budget` 时 `check` 警告「只交已排除清单」。结论里**没有验证过的
+   改动不得写成「已修复」**——空输出/超时/查询失败一律标 FAIL 或 INCOMPLETE。
+9. **接力卡外发前脱敏**：handoff 发给外部/贴 issue 前跑
+   `bash features/.harness/bin/publish-scrub <handoff 文件>`（校准值、序列号、内网
+   主机名不外发；详见 debugdoc-kb skill「对外发布前脱敏」）。
 
 ## 与四段证据的关系
 

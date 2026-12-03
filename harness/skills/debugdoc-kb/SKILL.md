@@ -72,7 +72,6 @@ bash features/.harness/bin/kb-index            # 新增/移动/改名/删除文�
 - 新文档命名 `<项目代号>_<主题>_<类型>_<YYYYMMDD>.md`，首部写 L2 front matter
   （类型/子系统/日期/状态/摘要），规范见 `KB_PLAN.md` 第 4 节。
 - 解决台账 `docs/debug/resolved-ledger.tsv`：一行一问题（date/症状/根因/修法/关联），
-  先 `rg` 症状关键词快查，命中再翻全文；追加前去重。
 - 引用格式：`[D-xxxx]` 文档 / `[P-xxxx]` 补丁 / `[S-xxxx]` 原理图 /
   `RKDocs:<相对路径>`。**相对路径是权威引用**，ID 随索引重建可变。
 
@@ -103,3 +102,17 @@ bash features/.harness/bin/kb-index            # 新增/移动/改名/删除文�
 2. 找不到写「索引无条目」，不编造文档或结论；
 3. 跨类别检索逐层切换，不一次加载全部 L1；
 4. 明确区分「知识库检索」与「codegraph / ripgrep」三种手段，切换时说明原因。
+
+## 对外发布前脱敏（强制）
+
+任何内容出库（导出 debugdoc 给外人、报告出库、补丁/issue 外发、拷贝到 public 树）前，
+**只对将要发出的文件字节**跑扫描，不凭记忆清单：
+
+```bash
+bash features/.harness/bin/publish-scrub <要发出的文件或目录>
+```
+
+- `RESULT FOUND`(1)：列出的候选（IMEI/序列号、长 hex 密钥、MAC、password/ssid/token、
+  内网 IP、校准/私有目录引用）逐条人工裁决——脱敏或该行加 `publish-scrub:allow` 注释；
+- `RESULT INCOMPLETE`(3)：有二进制/超限文件没扫到，**禁止当干净**；
+- `RESULT CLEAN`(0)：才允许发出。扫描失败=不通过，永不静默放行。

@@ -48,6 +48,13 @@ done
 # shellcheck disable=SC1090
 source "$CONF"
 
+if (( dry == 0 )) && source_is_network_fs "$HARNESS_ROOT"; then
+  echo "error: 不允许在网络文件系统上写 CodeGraph 索引：$HARNESS_ROOT" >&2
+  echo "       fs=$(network_fs_type "$HARNESS_ROOT")；SMB/NFS 项目请改用服务器本地建库。" >&2
+  echo "       Windows 本地盘项目不受此限制。" >&2
+  exit 3
+fi
+
 if ! command -v codegraph >/dev/null 2>&1; then
   echo "error: codegraph 未安装（先跑 bash features/.harness/bin/cg-ensure）" >&2
   exit 3

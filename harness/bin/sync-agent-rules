@@ -13,10 +13,11 @@
 #   * 幂等（内容一致不重写），与 sync-agent-rules.ps1 产出等价。
 #
 # 用法（在树根执行）：
-#   bash features/.harness/bin/sync-agent-rules              # 仅一级目录
-#   bash features/.harness/bin/sync-agent-rules --depth 3    # 覆盖任意启动层级
+#   bash features/.harness/bin/sync-agent-rules              # 仅 36 个叶子库根，默认清理旧指针
+#   bash features/.harness/bin/sync-agent-rules --depth 3    # 兼容旧方式：递归生成
 #   bash features/.harness/bin/sync-agent-rules --dirs frameworks/base,packages/apps --depth 2
 #   bash features/.harness/bin/sync-agent-rules --depth 3 --dry-run
+#   bash features/.harness/bin/sync-agent-rules --no-prune
 #   bash features/.harness/bin/sync-agent-rules --feature-section   # 维护根 AGENTS.md 的 feature 段
 #
 # 退出码：0 完成；2 参数/环境错误
@@ -30,21 +31,24 @@ usage() {
   sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
-depth=1; dry=0; feature_section=0; dirs_arg=""
+depth=0; leaf_only=1; prune=1; dry=0; feature_section=0; dirs_arg=""
 
 while (($# > 0)); do
   case "$1" in
-    --depth|-Depth)      depth="${2:-}"; shift 2 ;;
+    --depth|-Depth)      depth="${2:-}"; leaf_only=0; shift 2 ;;
     --dirs|-Dirs)        dirs_arg="${2:-}"; shift 2 ;;
     --dry-run|--what-if-only|-WhatIfOnly) dry=1; shift ;;
     --feature-section|-FeatureSection) feature_section=1; shift ;;
+    --no-prune)          prune=0; shift ;;
     --no-git-exclude|-SkipGitExclude) shift ;;  # 兼容旧参数：根 .gitignore 已覆盖，无需处理
     -h|--help) usage; exit 0 ;;
     *) echo "error: 未知参数 $1" >&2; exit 2 ;;
   esac
 done
 
-[[ "$depth" =~ ^[1-4]$ ]] || { echo "error: --depth 只支持 1..4" >&2; exit 2; }
+if (( leaf_only == 0 )); then
+  [[ "$depth" =~ ^[1-4]$ ]] || { echo "error: --depth 只支持 1..4" >&2; exit 2; }
+fi
 
 # ---- 一级目录 -> 标签 / 说明（与 sync-agent-rules.ps1 的 map 保持一致）----
 declare -A TAG_ROOT=() NOTE=()
@@ -113,40 +117,47 @@ owner_key() {
 }
 
 pointer_content() {
-  local name="$1" rel="$2" rootrel="$3" root="$4" note="$5"
-  local note_line=""
-  [[ -n "$note" ]] && note_line="> 目录说明：$note"
+  local name="$1" rel="$2" rootrel="$3" root="$4" note="$5" project_rel="${6:-}"
+  local project_line=""
+  if [[ -n "$project_rel" ]]; then
+    project_line="- 本叶子库 \`projectPath\`：\`<tree-root>/$project_rel\`。同一任务直接复用，不要再跑慢状态检查。"
+  else
+    project_line="- 查符号前运行 \`bash features/.harness/bin/cg-route <路径>\`，以最长前缀为准。"
+  fi
 
   cat <<EOF
-# $name — $rel 本地约束入口
+# $name — $rel 本地入口
 
-> 本目录属于 RK3562Android 源码树。**完整项目约束在树根 \`CLAUDE.md\`（相对本文件：\`$rootrel\`），做任何检索/读取/修改前必须完整读取并遵守。**
-> 即使本目录被当作独立 workspace / 独立 git 仓打开、根目录规则未被自动加载，本文件同样强制生效；本文件与根 \`CLAUDE.md\` 冲突时，一律以根文件为准。
-> 本文件由 \`features/.harness/bin/sync-agent-rules\` 生成，**禁止手工修改**（会被下次同步覆盖）。Windows 端也可用根目录 \`sync-agent-rules.ps1\`。
-$note_line
+> 完整规则：树根 \`CLAUDE.md\`（相对本文件：\`$rootrel\`）。首次在本会话读取一次。
+> 本文件由 \`features/.harness/bin/sync-agent-rules\` 生成，禁止手工修改。
 
-## 立即执行
+## 路由
 
-1. 先读取树根 \`CLAUDE.md\`（相对路径 \`$rootrel\`）全文，再开始工作。
-2. 若该文件不可读，按下方硬规则执行，并在回复首句说明「根约束文件不可读，已按本地摘要执行」。
+$project_line
+- 跨叶子库时逐段切换 \`projectPath\`；跨库结论只到当前库边界。
+- 冷区以及 \`.xml .mk .bp .dts .dtsi .aidl .sh .json\` 配置一律 ripgrep。
+- \`STALE\` 仍可有限查询；近期改动和关键调用关系用源码复核。\`MISSING/TIMEOUT/CORRUPT\` 才整体回退。
+- 当前 feature 文档仅在任务明确属于该 feature 时读取，不因本入口无条件加载。
 
-## 硬规则（根文件摘要）
+## 约束
 
-- 归属一级目录（人读标签）：\`$root\`；**\`projectPath\` 不写一级目录**。本树采用 L2/L3 叶子库分层：查任何符号前先跑 \`bash features/.harness/bin/cg-route <路径>\`，\`projectPath\` 取命中的最长前缀目录；完整清单见 \`cg-route --list\` / \`features/.harness/codegraph-roots.tsv\`。
-- **生效判据只看路径**：目标文件位于源码树根之下即受约束，与当前 pwd、会话启动层级、主代理/子代理、MCP/bash/grep 调用方式无关。
-- **\`projectPath\` = \`cg-route\` 命中的最长前缀目录，不再是一级顶层目录**；传一级目录时 codegraph 会静默返回「请用内置工具」提示而不报错。跨库链路逐段切换 \`projectPath\`，并说明「此处跨库，调用链只到本库边界」。
-- 冷区（路由表未登记的目录）一律 ripgrep，不要因为 codegraph 无结果就断言「不存在」。
-- CodeGraph 可查语言以该库索引实测为准（\`bash features/.harness/bin/cg-assert langs <库>\`），不在实测清单内的语言一律 ripgrep。
-- 其余一律 ripgrep：\`.aidl .hidl .dts .dtsi .bp .mk .xml .json .sh\`、配置、接口定义、字符串/注释/宏搜索，以及路径命中 \`tests/ vts/ samples/ gen/ out/ build/\` 的文件。
-- 每次查询前先声明归属：\`归属库：<cg-route 命中的最长前缀目录>，projectPath=<该目录>\`（冷区未登记则改用 ripgrep）。
-- 库状态 \`MISSING\`/\`STALE\`/\`TIMEOUT\`/\`CORRUPT\`，或收到 busy/retry 类提示 → 结论标「环境未就绪 / INCOMPLETE」，不得当作代码事实；体量验收用 \`bash features/.harness/bin/cg-bench\`。
-- 出现 \`parse produced no symbols\` 或工具报错：立即切换 ripgrep，并说明「codegraph 解析失败，切换 ripgrep 检索」。
-- 不编造调用关系；无结果如实说明。
+- 归属：\`$root\`。归属声明记录一次，不必在每个 grep/read 前重复。
+- 不编造调用关系；工具失败如实记 \`INCOMPLETE\`，不得写成代码事实。
+- 修改前检查工作树，不覆盖他人未提交改动。
 EOF
 }
 
 targets=()
+declare -A target_seen=()
+declare -A dbroot_set=()
 cleaned=0
+
+add_target() {
+  local rel="$1"
+  [[ -z "$rel" || -n "${target_seen[$rel]+x}" ]] && return 0
+  target_seen[$rel]=1
+  targets+=("$rel")
+}
 
 # ---- 收集目标目录 ----
 if [[ -n "$dirs_arg" ]]; then
@@ -155,40 +166,59 @@ else
   seeds=("${DEFAULT_DIRS[@]}")
 fi
 
-collect() {
-  local rel="$1" abs="$2" lv="$3"
-  targets+=("$rel")
-  (( lv >= depth )) && return 0
-  local p name crel
-  for p in "$abs"/*/; do
-    [[ -d "$p" ]] || continue
-    name="$(basename "$p")"
-    is_skip_name "$name" && continue
-    if [[ "$rel" == "." ]]; then crel="$name"; else crel="$rel/$name"; fi
-    if is_protected "$crel"; then
-      remove_generated_pointer "$p"
-      echo "跳过（AOSP 校验目录，禁止写入指针）: $crel"
+if [[ "$leaf_only" == "1" && -z "$dirs_arg" ]]; then
+  mapfile -t leaf_roots < <(
+    awk -F'\t' '!/^#/ && NF>=5 {print $5}' "$ROOTS_TSV" 2>/dev/null |
+      LC_ALL=C sort -u
+  )
+  for rel in "${leaf_roots[@]}"; do
+    rel="${rel#./}"; rel="${rel%/}"
+    [[ -z "$rel" ]] && continue
+    dbroot_set[$rel]=1
+    abs="$HARNESS_ROOT/$rel"
+    if [[ ! -d "$abs" ]]; then
+      echo "WARN 跳过（不存在）: $rel" >&2
       continue
     fi
-    collect "$crel" "$p" $((lv + 1))
+    if is_protected "$rel"; then
+      echo "跳过（AOSP 校验目录，禁止写入指针）: $rel"
+      continue
+    fi
+    add_target "$rel"
   done
-}
-
-for rel in "${seeds[@]}"; do
-  rel="${rel#./}"; rel="${rel%/}"
-  [[ -z "$rel" ]] && continue
-  abs="$HARNESS_ROOT/$rel"
-  if [[ ! -d "$abs" ]]; then
-    echo "WARN 跳过（不存在）: $rel" >&2
-    continue
-  fi
-  if is_protected "$rel"; then
-    remove_generated_pointer "$abs"
-    echo "跳过（AOSP 校验目录，禁止写入指针）: $rel"
-    continue
-  fi
-  collect "$rel" "$abs" 1
-done
+else
+  for rel in "${seeds[@]}"; do
+    rel="${rel#./}"; rel="${rel%/}"
+    [[ -z "$rel" ]] && continue
+    abs="$HARNESS_ROOT/$rel"
+    if [[ ! -d "$abs" ]]; then
+      echo "WARN 跳过（不存在）: $rel" >&2
+      continue
+    fi
+    if is_protected "$rel"; then
+      remove_generated_pointer "$abs"
+      echo "跳过（AOSP 校验目录，禁止写入指针）: $rel"
+      continue
+    fi
+    # 一次 find 完成有界遍历，避免网络盘上逐目录 Shell glob 的 metadata 放大。
+    while IFS= read -r -d '' dir; do
+      crel="${dir#"$HARNESS_ROOT"/}"
+      if is_protected "$crel"; then
+        remove_generated_pointer "$dir"
+        echo "跳过（AOSP 校验目录，禁止写入指针）: $crel"
+        continue
+      fi
+      add_target "$crel"
+    done < <(
+      find "$abs" -maxdepth $((depth - 1)) -type d \
+        \( -name '.*' -o -name out -o -name obj -o -name gen -o -name node_modules \
+           -o -name .git -o -name .repo -o -name .svn -o -name .claude -o -name .gradle \
+           -o -name .vscode -o -name .tmp_build -o -name dist -o -name build-cache \) \
+        -prune -o -type d -print0 |
+        LC_ALL=C sort -zu
+    )
+  done
+fi
 
 # ---- 写入 ----
 written=0; skipped=0
@@ -203,6 +233,8 @@ for rel in "${targets[@]}"; do
   else
     tag=''; note='未登记目录，按 ripgrep 处理，并遵循根 CLAUDE.md 全部规则'
   fi
+  project_rel=""
+  [[ -n "${dbroot_set[$rel]+x}" ]] && project_rel="$rel"
 
   # 相对树根的路径：<rel>/CLAUDE.md -> (../)^depth CLAUDE.md
   depth_rel=0; tmp="$rel"
@@ -212,8 +244,8 @@ for rel in "${targets[@]}"; do
   for ((i = 0; i < depth_rel; i++)); do rootrel="${rootrel}../"; done
   rootrel="${rootrel}CLAUDE.md"
 
-  content="$(pointer_content "CLAUDE.md" "$rel" "$rootrel" "$tag" "$note" | cat -s)"
-  content_agents="$(pointer_content "AGENTS.md" "$rel" "$rootrel" "$tag" "$note" | cat -s)"
+  content="$(pointer_content "CLAUDE.md" "$rel" "$rootrel" "$tag" "$note" "$project_rel" | cat -s)"
+  content_agents="$(pointer_content "AGENTS.md" "$rel" "$rootrel" "$tag" "$note" "$project_rel" | cat -s)"
 
   for pair in "CLAUDE.md" "AGENTS.md"; do
     file="$abs/$pair"
@@ -230,7 +262,46 @@ for rel in "${targets[@]}"; do
   done
 done
 
-echo "完成：目录 ${#targets[@]} 个，写入/需更新 $written 个文件，内容未变跳过 $skipped 个，清理受保护目录旧指针 $cleaned 个。"
+# 默认模式只保留叶子库入口。清理旧生成器留下的中间层/深层指针，避免规则
+# 随目录层级重复进入上下文。只删除带生成器签名的小文件。
+if (( prune == 1 && leaf_only == 1 )); then
+  mkdir -p "$HARNESS_ROOT/features/.harness/.state"
+  prune_dir="$HARNESS_ROOT/features/.harness/.state/agent-rules-prune-$$"
+  mkdir -p "$prune_dir"
+  candidates="$prune_dir/candidates.txt"
+  keep="$prune_dir/keep.txt"
+  removals="$prune_dir/removals.txt"
+  : > "$candidates"
+  : > "$keep"
+  for rel in "${targets[@]}"; do
+    printf '%s\n' "$HARNESS_ROOT/$rel/AGENTS.md" "$HARNESS_ROOT/$rel/CLAUDE.md" >> "$keep"
+  done
+  LC_ALL=C sort -u -o "$keep" "$keep"
+
+  for seed in "${seeds[@]}"; do
+    seed="${seed#./}"; seed="${seed%/}"
+    abs="$HARNESS_ROOT/$seed"
+    [[ -d "$abs" ]] || continue
+    find "$abs" -maxdepth 3 -type f \( -name AGENTS.md -o -name CLAUDE.md \) \
+      -size -8192c -print0 2>/dev/null |
+      xargs -0 -r grep -lF 'features/.harness/bin/sync-agent-rules' -- >> "$candidates" 2>/dev/null || true
+  done
+  LC_ALL=C sort -u -o "$candidates" "$candidates"
+  LC_ALL=C comm -23 "$candidates" "$keep" > "$removals"
+  prune_n="$(wc -l < "$removals" | tr -d ' ')"
+  if (( dry == 1 )); then
+    echo "[dry-run] 将清理旧生成入口 $prune_n 个"
+  else
+    if (( prune_n > 0 )); then
+      tr '\n' '\0' < "$removals" | xargs -0 -r rm -f --
+    fi
+    cleaned=$((cleaned + prune_n))
+  fi
+  rm -f "$candidates" "$keep" "$removals"
+  rmdir "$prune_dir" 2>/dev/null || true
+fi
+
+echo "完成：目录 ${#targets[@]} 个，写入/需更新 $written 个文件，内容未变跳过 $skipped 个，清理旧/受保护目录生成指针 $cleaned 个。"
 
 # ---- 可选：维护根 AGENTS.md 的 feature 段（与 ps1 -FeatureSection 等价）----
 if (( feature_section == 1 )); then
@@ -247,13 +318,13 @@ if (( feature_section == 1 )); then
       echo "WARN feature '$feature' 缺少 $ctx，跳过 feature 段" >&2
     else
       block="<!-- HARNESS_FEATURE_START -->
-## 当前 feature 上下文（由 sync-agent-rules 生成，勿手改）
+## 可选 feature 上下文（由 sync-agent-rules 生成，勿手改）
 
-- 必读：\`$ctx\`
-- 写源码前执行：\`features/$feature/check-drift.sh\`"
+- 候选：\`$ctx\`。它**不是当前任务的默认上下文**。
+- 仅当目标路径和需求都明确属于 \`$feature\` 时才读取，并在同一任务只读一次。"
       [[ -f "$HARNESS_ROOT/features/$feature/verify-$feature.sh" ]] && \
         block="$block
-- 交付前执行：\`features/$feature/verify-$feature.sh\`"
+- 仅涉及该 feature 行为或证据时，交付前执行 \`features/$feature/verify-$feature.sh\`。"
       block="$block
 <!-- HARNESS_FEATURE_END -->"
 

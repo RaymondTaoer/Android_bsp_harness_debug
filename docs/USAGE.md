@@ -409,3 +409,20 @@ bash features/.harness/bin/agents-slim --apply     # 确认后才替换，且先
 
 相关文档：`DESIGN.md`（为什么这样设计）、`CODEGRAPH.md`（codegraph 的事实）、
 `TROUBLESHOOTING.md`（假绿、路径写法、SMB、锁）。
+
+---
+
+## 2026-12-03 新增入口（上游独立仓后）
+
+本文件保留 A14 的完整工具说明；以下新命令的权威说明在随仓分发的通用文档中：
+
+| 新命令 | 用途 | 详见 |
+|---|---|---|
+| `cg-audit` | 游离/嵌套索引、SMB 写索引证据、体量与 langs 体检 | `docs/CODEGRAPH-SCALING.md`（通用版） |
+| `cg-sync-changed` | 只增量同步变化的叶子库（timer 调用） | `docs/CODEGRAPH-PERIODIC-SYNC.md` |
+| `verify-codegraph-timer` | 不触发同步地校验定时器状态 | `docs/CODEGRAPH-PERIODIC-SYNC.md` |
+| `codegraph-smb-mcp` / `codegraph-mcp-guard` | SMB 只读 MCP 适配器与 Windows 守卫 | `docs/CODEGRAPH-SMB-CLIENTS.md` |
+| `repo-git` / `harness-git` / `sync-root-rules` | 独立仓 git 与根规则快照机制 | `docs/REPOS.md` |
+
+路由表默认 MCP 只暴露 `codegraph_explore`；`callers/impact/node/files/status` 走 CLI。
+`projectPath` 必须恰好是 `cg-route` 命中的叶子库根，子目录/嵌套库会被拒绝。
