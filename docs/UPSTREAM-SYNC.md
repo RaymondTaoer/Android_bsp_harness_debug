@@ -1,274 +1,94 @@
 # 上游 harness 同步报告
 
-- **生成时间**：2026-12-02 14:25 (+08:00)
-- **上游源**：`Y:\RK3562Android\features\.harness`（只读，项目实际运行中的框架）
-- **目标仓库**：`D:\workspace\user\android_bsp_harness`，分支 `main`
-- **当前状态**：**待人工合并 0 项**；剩余差异 7 项 = 有意分叉 6 + 保护文件 1
-- **比对口径**：61 个映射项逐文件 `diff -q` → **NEW=0 / SAME=56 / DIFF=7**
+- **生成时间**：2026-12-03 18:10 (+08:00)
+- **上游源**：`Y:\RK3562Android\features\.harness`（只读；今天整体独立成仓，3 个提交 `ec78c5a` / `9dfbc9a` / `f2dd82c`）
+- **目标**：本仓库 `main` 与 `Android14_debug` 两分支（用户 12-03 裁决：两分支都更新）
+- **硬约束**：只收框架；`docs/kb/`、`debugdoc/`、KB 模板、评估报告、原理图/客户资料永不入索引
+- **裁决**：项目快照类文件（`root-rules/`、systemd unit）**不入库**，只收工具、测试与通用文档
 
-> 硬性不变式：仓库只装框架，不装知识内容。`docs/kb/`、`debugdoc/`、`KB.md` / `KB_PLAN.md` 等
-> 内部资产永不进入 Git 索引。本报告只记录框架文件差异，不含任何项目知识内容。
+## 1. main：本次新增框架文件（22 项）
 
-## 1. 2026-12-02 本轮动作
+上游共 29 个 NEW，其中 7 项按裁决排除（见第 4 节），其余 22 项已复制：
 
-### 1.1 新增并已提交（2 项，commit `08a3198`）
+| 相对路径 | 上游 mtime | 字节 | 用途 |
+|---|---|---|---|
+| `harness/bin/cg-assert.cmd` | 2026-12-03 11:21 | 333 | PowerShell 无 bash 时的 `cg-assert` 包装 |
+| `harness/bin/cg-audit` | 2026-12-03 16:26 | 10388 | CodeGraph 索引边界体检：游离/嵌套库、SMB 写索引证据、体量、langs |
+| `harness/bin/cg-route.cmd` | 2026-12-03 11:21 | 332 | `cg-route` 的 cmd 包装 |
+| `harness/bin/cg-sync-changed` | 2026-12-03 10:36 | 6370 | 只增量同步变化的叶子库（systemd timer 调用） |
+| `harness/bin/codegraph-mcp-guard` | 2026-12-03 15:29 | 6105 | Windows 全局 MCP 守卫：SMB 树切只读适配器，本地盘走可写 serve |
+| `harness/bin/codegraph-smb-mcp` | 2026-12-03 14:58 | 14579 | SMB 只读 MCP 适配器：`projectPath` 必须恰好是叶子库根，只暴露 `codegraph_explore` |
+| `harness/bin/harness-doctor.cmd` | 2026-12-03 11:21 | 338 | `harness-doctor` 的 cmd 包装 |
+| `harness/bin/harness-git` | 2026-12-03 16:50 | 690 | 只在 harness 独立仓执行 git，避免误操作 AOSP 主仓 |
+| `harness/bin/install-windows-mcp.js` | 2026-12-03 15:29 | 10342 | Windows MCP 安装器（node） |
+| `harness/bin/install-windows-mcp.ps1` | 2026-12-03 15:18 | 1693 | 上述安装器的 PowerShell 入口 |
+| `harness/bin/repo-git` | 2026-12-03 16:50 | 1144 | harness / debugdoc 两个独立仓的 git 封装（绕过 Samba dubious ownership） |
+| `harness/bin/sync-root-rules` | 2026-12-03 16:42 | 2263 | 把树根规则/客户端配置快照到 harness 仓（快照本身不入库） |
+| `harness/bin/verify-codegraph-timer` | 2026-12-03 14:40 | 7132 | 不触发同步地校验 systemd timer、时区、触发时间与最近日志 |
+| `docs/CODEGRAPH-PERIODIC-SYNC.md` | 2026-12-03 15:03 | 4487 | 服务器定时增量同步与边界 |
+| `docs/CODEGRAPH-SCALING.md` | 2026-12-03 16:39 | 3703 | 分层建库通用策略（main 原缺） |
+| `docs/CODEGRAPH-SMB-CLIENTS.md` | 2026-12-03 15:29 | 8916 | Windows/Mac 客户端接入只读适配器 |
+| `docs/device-guard-hook.md` | 2026-11-26 17:35 | 4890 | 设备守护 hook 说明 |
+| `docs/REPOS.md` | 2026-12-03 16:51 | 3618 | 三个独立仓（AOSP/harness/debugdoc）的提交边界 |
+| `docs/token-reduction-strategy.md` | 2026-12-03 16:39 | 6060 | 常驻 token 精简策略 |
+| `docs/USAGE.md` | 2026-12-03 16:51 | 5116 | 命令索引：路由/查询/建库/验收/退出码 |
+| `harness/tests/smoke-harness.sh` | 2026-12-03 16:38 | 4374 | 分层布局下的只读冒烟门 |
+| `harness/tests/test-smb-adapter.sh` | 2026-12-03 15:00 | 5604 | SMB 适配器回归（叶子根校验、fail-closed、输出上限） |
 
-| 相对路径 | 上游 mtime | 说明 |
-|---|---|---|
-| `harness/bin/pre-build-check` | 2026-12-02 10:44 | 全量编译前闸门（pre-build battery） |
-| `harness/bin/publish-scrub` | 2026-12-02 11:22 | 出门脱敏扫描（发布前敏感内容候选扫描） |
+## 2. main：19 项内容不同的处置
 
-### 1.2 已完成合并（7 项，以 RK3562 实际内容为准）
+### 2.1 直接吸收上游（11 项）
 
-按「参考 RK3562 实际 harness 布局」完成合并：仓库这 7 个文件此前均停留在上游旧快照
-（10-28 / 11-14 / 11-23），无本地独有内容，故直接以 RK3562 现行版本对齐；
-`features/.harness/...` 路径约定两侧一致，`HARNESS_ROOT` 由脚本位置推导，无需改写路径。
+这些文件仓库侧只是旧快照、无本地独有内容，逐项核对被删行后按上游更新：
 
-| 相对路径 | 上游 mtime | 合并内容 |
-|---|---|---|
-| `harness/bin/flash-verify` | 2026-12-02 11:13 | 新增 `--self-check` 验证器自检；FAIL≠SKIP 契约；自检前置于设备/产物检查 |
-| `harness/bin/handoff` | 2026-12-02 11:20 | 新增第 6 段「实验设计」（假设/变量/证伪/反驳计数/预算/换层状态）；`check --require-experiment` |
-| `harness/bin/sync-skills` | 2026-12-02 11:26 | 修 Git Bash 下 `find\|xargs` exec 溢出导致空哈希、进而假 skip 的缺陷 |
-| `harness/bin/verify-build` | 2026-12-02 11:09 | 补 FAIL≠SKIP 契约；有 SKIP 项时总结果压成 INCOMPLETE(3) |
-| `harness/skills/deploy-and-accept/SKILL.md` | 2026-12-02 11:10 | 补 FAIL≠SKIP 强制条款（查询失败 ≠ 不存在） |
-| `harness/skills/flash-verify/SKILL.md` | 2026-12-02 11:10 | 补 `--self-check` 用法与「自检失败则判定作废」 |
-| `harness/skills/handoff/SKILL.md` | 2026-12-02 11:12 | 补实验设计字段、示例与「五段 + 实验设计」形状 |
+`bin/cg-assert`（`env --probe/--only`、路由缓存）、`bin/cg-build` 与 `bin/cg-build-server`（SMB/NFS 写索引拦截、
+版本下限）、`bin/cg-route`（`--status`、查询缓存）、`bin/context-budget`（检查多个根入口）、
+`bin/harness-doctor`（`--quick/--strict`）、`bin/sync-agent-rules`（36 叶子库、只生成已登记库根）、
+`skills/codegraph-nav/SKILL.md`（上游已吸收本地分层口径并补充 `cg-audit`、MCP 只暴露 explore、
+`projectPath` 必须等于叶子根等）、`templates/root-AGENTS.md`、`templates/feature-AGENTS.md`。
+`bin/cg-ensure` 也直接吸收：本地的 workbuddy 客户端识别与 `CG_PROBE_TIMEOUT` 已被上游保留，
+新增的是 Python 配置解析与「SMB 未用只读适配器/no-watch 判 unsafe」。
 
-合并后逐项复核：7 个文件与 RK3562 **完全一致**（`diff -q` 无输出）；4 个 bash 脚本 `bash -n` 通过。
+### 2.2 手工合并（3 项，均保留本地增强）
 
-**冒烟验证**（临时树 `/tmp/hs`，未污染仓库）：
+| 路径 | 合并方式 |
+|---|---|
+| `harness/lib/common.sh` | 取上游全部新函数（`query_roots_tsv` 查询端缓存、`source_is_network_fs` / `network_fs_type` 网络盘判定、`codegraph_to` 超时封装、`route_for` 反斜杠与尾斜杠归一化、`db_status` HEAD-only 标记），但**保留本地 `canon_path()`**：上游为省 cygpath 对 `/x/` 跳过转换，会让 `/tmp/x` 与 `/c/Users/.../Temp/x` 再次分叉，导致路由失败 |
+| `harness/skills/debugdoc-kb/SKILL.md` | 取上游新版（含「对外发布前脱敏」`publish-scrub` 强制段），保留本地 R6「落盘闸门」行、「问题落盘闸门三问」整节与解决台账指引 |
+| `harness/examples/codegraph-roots.rk3562.tsv` | 数据行换成上游 36 个叶子库生成物；表头重写为准确说明（生成物、最长前缀、MCP 只暴露 explore），删掉旧表头里「一级目录 + 8 个 MCP 工具」的过期描述 |
 
-- `handoff init/new` 正确写入第 6 段；`--refute-n 3` 触发强制换层提示；
-  `check --require-experiment` 未填实验设计 → `RESULT INCOMPLETE`；默认只 `WARN` 且 `RESULT PASS`
-- `flash-verify --self-check` → `PASS 自检通过：extract_stamp + 缓存往返一致`，无设备时按约 `INCOMPLETE`
-- `sync-skills --dry-run` → `wrote=20 skipped=0 failed=0`，不再出现由空哈希引起的假 skip
+### 2.3 保留本地（5 项，有意分叉）
 
-### 1.3 合并后比对
+`tests/test-harness.sh`（本地重写版；上游改成旧布局直接 INCOMPLETE，新用例拆到 smoke/test-smb-adapter）、
+`bin/kb-init`、`kb/KB.md.template`、`kb/KB_PLAN.md.template`（本地多出解决台账与落盘闸门）、
+`docs/KNOWLEDGE-BASE.md`（本地 142 行架构设计，上游 32 行分工简介）。
 
-`NEW=0 / SAME=56 / DIFF=7`。DIFF 全部为既有裁决结果，无新增待合并项。
+### 2.4 Windows 兼容补丁（本地新增，需人工回推上游）
 
-## 2. 剩余差异明细（7 项，均不覆盖）
+`harness/tests/test-smb-adapter.sh` 在 Git Bash 下原始版本 4 项失败、注入路径转换后 8/12，
+根因是 Windows Node 不认 `/tmp/...` 且适配器绕过 PATH 直接调真实 npm shim。本地补了三处：
+`cygpath -m` 生成原生路径供 JSON 参数与 Node 使用、保留 POSIX 路径供 PATH/清理、
+注入 `CODEGRAPH_CLI_SHIM` 假 shim，并把“注册库根被接受”断言改为不依赖分隔符。最终 **12 PASS / 0 FAIL**。
 
-### 2.1 有意分叉（6 项）
+## 3. 验证
 
+| 项 | 结果 |
+|---|---|
+| shell 脚本 `bash -n` | 全部通过（Node/`.cmd`/`.ps1` 由 shebang 过滤，记 SKIP） |
+| `node --check` | `codegraph-smb-mcp`、`codegraph-mcp-guard`、`install-windows-mcp.js` 全部通过 |
+| `bash harness/tests/test-harness.sh --no-index` | `PASS=80 FAIL=0 SKIP=13` |
+| `bash harness/tests/test-smb-adapter.sh` | `pass=12 fail=0`，`RESULT PASS` |
+| `bash harness/tests/smoke-harness.sh`（框架仓内） | `RESULT INCOMPLETE`：需要真实安装树与已建库，框架仓无路由表，属预期 |
+| 知识闸门 | 暂存区与已提交树 `docs/kb|debugdoc|KB(_PLAN).md` 均为空 |
 
-#### `kb/KB.md.template`
+## 4. 明确未同步（按裁决 / 按规则）
 
-- 上游 mtime：2026-11-14 17:12
-- 差异规模（仓库→上游）：-2 / +1 行
-- 判定：有意分叉：仓库多出「解决台账」指引与 R6 落盘闸门表述
+- `root-rules/`（5 项）：树根 `CLAUDE.md`/`AGENTS.md` 快照与客户端配置，属项目规则实例，留 `Y:` 树
+- `systemd/rk3562-codegraph-sync.{service,timer}`：写死 `RK3562_ROOT` 的项目部署单元，留 `Y:` 树
+- `.smb-tree`（SMB 标记）、`.installed.tsv`、`.harness-version`、`.state/`、`bin/__pycache__/`
+- `docs/KNOWLEDGE-BASE.md` 上游版未覆盖本地版（见 2.3）
 
-```diff
---- harness/kb/KB.md.template	2026-11-17 12:13:59.512290000 +0800
-+++ /y/RK3562Android/features/.harness/kb/KB.md.template	2026-11-14 17:12:14.000000000 +0800
-@@ -27,9 +27,6 @@
- | 官方 PDF 文档 | rkdocs | `index/rkdocs.md` |
- | 源码符号/调用链 | （走规则正文） | codegraph MCP，见树根规则正文 |
- 
--- **解决台账**：`docs/debug/resolved-ledger.tsv`（一行一问题，TAB 分 5 列）。
--  查「某问题当年怎么修的」先 `rg` 台账再翻全文；追加前去重，层级与闸门见 `KB_PLAN.md` 4.4。
--
- ## 3. 披露协议（强制）
- - **R0** 只读本文件。
- - **R1** 任务→类别→只读命中类别 1–2 个 L1 索引（单文件 ≤5KB）。
-@@ -37,8 +34,7 @@
- - **R3** 读候选文档头部摘要（L2）后，再决定读全文（L3）。
- - **R4** md 按节读；PDF 先转 md 落盘 `docs/rkdocs-md/` 再读；媒体证据按需单文件。
- - **R5** 单任务预算 ≤50K tokens（L0+L1 ≤3K，L2 ≤5K）；超限先出摘要再问。
--- **R6** 结论必须引用来源（相对路径 / [ID] / `RKDocs:<路径>`）；新结论按**落盘闸门**
--  （闸门三问，见 `KB_PLAN.md` 4.4）分级落盘：≥2 条写全文、1 条记台账、0 条只留 git + handoff。
-+- **R6** 结论必须引用来源（相对路径 / [ID] / `RKDocs:<路径>`）；新结论落盘 `docs/` 对应类别。
- - **R7** 索引无条目即如实说明，禁止臆测文档内容。
-```
+## 5. 知识内容闸门
 
-#### `kb/KB_PLAN.md.template`
-
-- 上游 mtime：2026-11-14 17:12
-- 差异规模（仓库→上游）：-17 / +0 行
-- 判定：有意分叉：仓库多出 4.4 节「解决台账与落盘闸门」（三层分级 + 闸门三问）
-
-```diff
---- harness/kb/KB_PLAN.md.template	2026-11-17 12:13:59.516825200 +0800
-+++ /y/RK3562Android/features/.harness/kb/KB_PLAN.md.template	2026-11-14 17:12:14.000000000 +0800
-@@ -133,32 +133,6 @@
- - 引用格式：`[D-0001]`、`[P-0001]`、`[S-0001]`、`RKDocs:<相对路径>`、`debugdoc/docs/debug/xxx.md`。
- - **结论必须带来源引用**；索引/摘要无此条目时明确说「索引无此条目」，禁止臆测文档内容。
- 
--### 4.4 解决台账与落盘闸门（防止索引被淹没）
--
--**不是每个已解决的问题都要写成完整文档。** 全部自动落盘有三个代价：
--L1 索引超预算（单索引 ≤5KB）、低复发问题成为噪声、以及把没有四段证据的
--「已解决」写成看似权威的记录（违反诚实性铁律）。按三层分级：
--
--| 层级 | 载体 | 适用 |
--|---|---|---|
--| L-a 默认层 | git 提交信息 + `handoff` 接力卡 | 一次性、低复发问题（不进知识库） |
--| L-b 台账层 | `docs/debug/resolved-ledger.tsv`（一行一问题） | 根因或修法值得记，但不需要全文 |
--| L-c 文档层 | 完整排查文档（4.1 命名 + 4.2 头部） | 闸门三问命中 ≥2 条 |
--
--**闸门三问**（写 L-b / L-c 前逐条判断）：
--1. **根因非显而易见？** 隔着协议层 / 构建系统 / 时序，一眼看不出；
-```
-
-#### `bin/kb-init`
-
-- 上游 mtime：2026-11-14 17:12
-- 差异规模（仓库→上游）：-7 / +0 行
-- 判定：有意分叉：仓库多出 `resolved-ledger.tsv` 台账文件生成段
-
-```diff
---- harness/bin/kb-init	2026-11-17 12:13:59.495359700 +0800
-+++ /y/RK3562Android/features/.harness/bin/kb-init	2026-11-14 17:12:14.000000000 +0800
-@@ -121,14 +121,6 @@
- EOF
- )"
- 
--# ---- 解决台账（L-b 层：一行一问题，rg 快查；层级与闸门三问见 KB_PLAN 4.4）----
--# 表头行用真实 TAB 分隔（printf 生成，避免 heredoc 里 TAB 被编辑器改写成空格）。
--put "docs/debug/resolved-ledger.tsv" "$(cat <<'EOF'
--# 解决台账 resolved-ledger —— 一行一问题，rg 症状关键词快查；完整排查文档见同目录 *.md
--# 追加前先 rg 去重；落盘层级与闸门三问见 KB_PLAN.md 4.4；TAB 分隔 5 列。
--EOF
--)$(printf 'date\t症状/签名\t根因一句话\t修法\t关联(文件/文档)')"
--
- # ---- 内容仓目录 ----
- for d in "${DOCS_DIRS[@]}"; do
-   put "docs/$d/README.md" "$(render "$KB_SRC/CATEGORY.md.template" "$d" "${PURPOSE[$d]}")"
-```
-
-#### `skills/debugdoc-kb/SKILL.md`
-
-- 上游 mtime：2026-12-02 11:12
-- 差异规模（仓库→上游）：-19 / +11 行
-- 判定：有意分叉：仓库保留「问题落盘闸门三问」整节
-
-```diff
---- harness/skills/debugdoc-kb/SKILL.md	2026-11-17 12:13:59.534247800 +0800
-+++ /y/RK3562Android/features/.harness/skills/debugdoc-kb/SKILL.md	2026-12-02 11:12:10.674123700 +0800
-@@ -31,35 +31,13 @@
- | R3 | 先读候选文档 L2 头部摘要 | 不跳过摘要直接读全文 |
- | R4 | md 按节读；PDF 先转 md 再定向抽取 | 禁止 PDF 整本加载；单次 ≤5K tokens |
- | R5 | 单任务 ≤50K tokens（L0+L1 ≤3K，L2 ≤5K） | 超预算先出摘要再问 |
--| R6 | 结论引用来源；新结论按**落盘闸门**分级落盘（见下节） | 引用 = 相对路径 / `[D-xxxx]` / `RKDocs:<路径>` |
-+| R6 | 结论引用来源；新结论按命名规范落盘 | 引用 = 相对路径 / `[D-xxxx]` / `RKDocs:<路径>` |
- | R7 | 索引无条目即如实说明 | 禁止臆测文档内容 |
- 
- 类别路由（L1 文件）：`schematics` / `manuals` / `eval` / `plan` / `debug` /
- `patch` / `scripts` / `evidence` / `raw` / `rkdocs`，对应
- `debugdoc/index/debugdoc-<类>.md`（官方 PDF 为 `index/rkdocs.md`）。
- 
--## 问题落盘闸门（R6 落盘前的强制三问）
--
--**不是每个已解决的问题都要写成完整文档。** 全部自动落盘会淹没 L1 索引预算
--（单索引 ≤5KB），也会把没有证据支撑的「已解决」写成看似权威的记录。
--R6 落盘前先过**闸门三问**：
--
-```
-
-#### `skills/codegraph-nav/SKILL.md`
-
-- 上游 mtime：2026-11-14 17:12
-- 差异规模（仓库→上游）：-21 / +78 行
-- 判定：有意分叉：仓库改为分层建库口径（L2/L3 叶子库 + `cg-route` 最长前缀路由）
-
-```diff
---- harness/skills/codegraph-nav/SKILL.md	2026-11-27 08:57:40.906485700 +0800
-+++ /y/RK3562Android/features/.harness/skills/codegraph-nav/SKILL.md	2026-11-14 17:12:14.000000000 +0800
-@@ -1,6 +1,6 @@
- ---
- name: codegraph-nav
--description: 在一棵树被切成多个隔离 codegraph 库的 BSP/Android 源码里定位与检索代码。用于"这个符号在哪、谁调用它、改动影响面多大"这类结构性问题，以及需要判断该用哪个一级根、该不该回退 ripgrep 的场景。
-+description: 在一棵树被切成多个隔离 codegraph 库的 BSP/Android 源码里定位与检索代码。用于"这个符号在哪、谁调用它、改动影响面多大"这类结构性问题，以及需要判断该用哪个子库、该不该回退 ripgrep 的场景。
- ---
- 
- # codegraph 检索与路由
-@@ -8,34 +8,44 @@
- ## 适用范围
- 
- - 目标文件位于**已安装 harness 的源码树**之下的**代码检索、调用链、引用、影响面**分析；
--- 树的根清单不写死，**永远以路由表为准**：
-+- 树的库清单不写死，**永远以路由表为准**：
- 
-   ```bash
--  bash features/.harness/bin/cg-route --list    # 已登记的根 + 库路径
-+  bash features/.harness/bin/cg-route --list    # 已登记的库 + 库路径
-```
-
-#### `examples/codegraph-roots.rk3562.tsv`
-
-- 上游 mtime：2026-11-17 12:03
-- 差异规模（仓库→上游）：-40 / +39 行
-- 判定：有意分叉：仓库为手写 41 行 RK3562 实例，上游为 40 行自动生成样例
-
-```diff
---- harness/examples/codegraph-roots.rk3562.tsv	2026-11-27 08:50:36.078831000 +0800
-+++ /y/RK3562Android/features/.harness/codegraph-roots.tsv	2026-11-17 12:03:29.729498300 +0800
-@@ -1,41 +1,40 @@
--# features/.harness/codegraph-roots.tsv —— 唯一路由事实源
-+# 本文件由 cg-roots sync 生成，勿手改（改 features/harness.conf 后重新生成）
- # 列：dir<TAB>tag<TAB>db_rel<TAB>langs<TAB>db_root
--#   dir      一级目录（相对树根），按最长前缀匹配
--#   tag      逻辑根标签（用于人读声明）
--#   db_rel   .codegraph 相对路径
--#   langs    该根**实测已索引**的源码语言（`codegraph files -p <root>` 统计所得）
--#   db_root  真正承载该库的根（别名行用；正常行与 dir 相同）
--#
--# 【已核实】客户端实际只注册了一个 MCP server：
--#   Claude Code : mcpServers.codegraph = ["codegraph","serve","--mcp"]   (~/.claude.json)
--#   OpenCode    : mcp.codegraph        = ["codegraph","serve","--mcp"]   (opencode.jsonc)
--# 真实工具名（tools.js 中的注册名，仅此 8 个）：
--#   codegraph_explore  codegraph_search  codegraph_node   codegraph_callers
--#   codegraph_callees  codegraph_impact  codegraph_files  codegraph_status
--# 选根参数（tools.js 的 zod schema）：projectPath（绝对路径）
--#
-```
-
-
-### 2.2 保护文件（1 项）
-
-#### `tests/test-harness.sh`
-
-- 上游 mtime：2026-11-14 17:12
-- 差异规模（仓库→上游）：-1 / +178 行
-- 判定：保护文件：仓库为本地重写（475 行 vs 上游 689 行），含 `--no-index` 下 `.codegraph` 断言改 SKIP
-
-```diff
---- harness/tests/test-harness.sh	2026-11-27 08:57:40.921971900 +0800
-+++ /y/RK3562Android/features/.harness/tests/test-harness.sh	2026-11-14 17:12:14.000000000 +0800
-@@ -438,7 +438,221 @@
- # =============================================================================
- echo
- echo "=============================================================="
--echo " 10. sync-skills / bootstrap --help / uninstall"
-+echo " 10. log-digest / build-digest（日志摄入压缩）"
-+echo "=============================================================="
-+
-+LOGD="$WORK/logs"; mkdir -p "$LOGD"
-+{
-+  for i in 1 2 3; do
-+    printf '11-14 10:00:0%s.000  1001  1001 E AndroidRuntime: FATAL EXCEPTION: main\n' "$i"
-+    printf '11-14 10:00:0%s.001  1001  1001 E AndroidRuntime: \tat com.dl.car.MainActivity.onCreate(MainActivity.java:12%s)\n' "$i" "$i"
-+  done
-+  for i in 1 2; do
-+    printf "11-14 10:00:1%s.000  2002  2002 E lowmemorykiller: Kill 'com.x' (1), uid 1000, oom_score_adj 900 to free 8192kB\n" "$i"
-+  done
-+  printf '[   12.000000] Unable to handle kernel NULL pointer dereference at virtual address 0000000000000018\n'
-```
-
-
-## 3. 未同步项与仓库独有
-
-按规则排除、**不属于差异**：
-
-- `.state/`、`.installed.tsv`、`.harness-version`、`bin/__pycache__/`、任何 `.codegraph/`
-- 上游 `docs/device-guard-hook.md`、`docs/token-reduction-strategy.md`：不在仓库白名单内，历次均未同步
-
-仓库独有（上游无对应文件，保留）：`docs/DESIGN.md`、`docs/CODEGRAPH.md`、
-`docs/TROUBLESHOOTING.md`、`docs/KNOWLEDGE-BASE.md`、`harness/bootstrap.sh` 的部署形态、
-`harness.conf.example`、`install.sh`、`uninstall.sh`。
-
-## 4. 知识内容闸门
-
-- 暂存区：`git diff --cached --name-only | grep -E '^docs/kb/|^debugdoc/|(^|/)KB(_PLAN)?\.md$'` → 空
-- 推送前已提交树：`git ls-tree -r --name-only HEAD | grep -E '^docs/kb/|^debugdoc/'` → 空
-- `docs/kb/` 本地镜像保留在工作区，由 `.gitignore` 覆盖，未提交、未删除、未同步
+- `docs/kb/` 本地镜像仍在，由 `.gitignore` 覆盖；未提交、未删除、未同步
+- 未使用 `git clean -x`；无历史改写、无强推

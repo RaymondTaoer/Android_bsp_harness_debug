@@ -1,0 +1,170 @@
+#!/usr/bin/env node
+"use strict";
+
+// codegraph-mcp-guard —— Windows 全局 MCP 启动守卫
+//
+// 问题：Windows 上的 `codegraph serve --mcp` 会以**启动目录**为项目根建库/开
+// watcher。用户在 SMB 叶子目录（如 Y:\RK3562Android\device\rockchip\rk3562）
+// 打开会话时，全局 server 就会在 Samba 上写索引（2026-12-03 实测：
+// daemon.log 出现 "File watcher active for Y:\...\device\rockchip\rk3562"）。
+//
+// 做法：把这个脚本注册为 Windows 的全局 MCP 命令。它从 cwd 向上找 harness 树根：
+//   - 找到 features/.harness/bin/codegraph-smb-mcp → 走只读适配器
+//     （不 init / 不 sync / 不 watch，查询必须带叶子库 projectPath）；
+//   - 找不到（Windows 本地盘、非 harness 项目）→ 原样 `codegraph serve --mcp`。
+//
+// 用法（写入 ~/.claude.json 的全局 mcpServers.codegraph）：
+//   command: node
+//   args:    ["Y:/RK3562Android/features/.harness/bin/codegraph-mcp-guard"]
+//   不要传 --tree：让它按实际 workspace 自动判断，否则 Windows 本地项目会被误伤。
+//
+// 覆盖开关：
+//   HARNESS_MCP_LOCAL=1   强制本地可写模式（罕见：harness 树放在 Windows 本地盘）
+//   HARNESS_MCP_ADAPTER=1 强制只读适配器
+//   --local / --adapter   同上，命令行优先
+
+const childProcess = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const argv = process.argv.slice(2);
+let treeArg = "";
+let forceLocal = false;
+let forceAdapter = false;
+for (let i = 0; i < argv.length; i += 1) {
+  const a = argv[i];
+  if (a === "--tree" && argv[i + 1]) {
+    treeArg = argv[i + 1];
+    i += 1;
+  } else if (a === "--local") {
+    forceLocal = true;
+  } else if (a === "--adapter") {
+    forceAdapter = true;
+  } else if (a === "-h" || a === "--help") {
+    process.stderr.write(
+      "usage: codegraph-mcp-guard [--tree <path>] [--local|--adapter]\n"
+    );
+    process.exit(0);
+  }
+}
+
+const start = path.resolve(treeArg || process.cwd());
+
+function findHarnessTree(from) {
+  let cur = path.resolve(from);
+  for (let i = 0; i < 12; i += 1) {
+    if (fs.existsSync(path.join(cur, "features", ".harness", "bin", "codegraph-smb-mcp")) &&
+        fs.existsSync(path.join(cur, "features", "harness.conf"))) {
+      return cur;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return "";
+}
+
+// Local-disk projects must keep the normal writable server. Resolve the CLI
+// robustly: node+npm-shim first, then a PATH scan, then let cmd resolve it.
+// Local mode only ever passes fixed args ("serve --mcp"), so shell mode is safe.
+function codegraphCommand() {
+  if (process.platform !== "win32") {
+    return { command: "codegraph", prefix: [], shell: false };
+  }
+  const shimCandidates = [
+    process.env.CODEGRAPH_CLI_SHIM,
+    path.join(process.env.APPDATA || "", "npm", "node_modules",
+      "@colbymchenry", "codegraph", "npm-shim.js"),
+    path.join(process.env.USERPROFILE || "", "AppData", "Roaming", "npm",
+      "node_modules", "@colbymchenry", "codegraph", "npm-shim.js"),
+  ].filter(Boolean);
+  const shim = shimCandidates.find((candidate) => fs.existsSync(candidate));
+  if (shim) {
+    return { command: process.execPath, prefix: [shim], shell: false };
+  }
+
+  const dirs = String(process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    for (const name of ["codegraph.exe", "codegraph.cmd", "codegraph.bat", "codegraph"]) {
+      const candidate = path.join(dir, name);
+      if (!fs.existsSync(candidate)) continue;
+      if (/\.(cmd|bat)$/i.test(candidate)) {
+        // cmd.exe resolves the .cmd via PATH; args are fixed in local mode.
+        return { command: "codegraph", prefix: [], shell: true };
+      }
+      return { command: candidate, prefix: [], shell: false };
+    }
+  }
+  return { command: "codegraph", prefix: [], shell: true };
+}
+
+const harnessTree = findHarnessTree(start);
+const localForced = forceLocal || process.env.HARNESS_MCP_LOCAL === "1";
+const smbMarker = harnessTree
+  ? path.join(harnessTree, "features", ".harness", ".smb-tree")
+  : "";
+const sharedTree = !!harnessTree && fs.existsSync(smbMarker);
+const adapterMode = forceAdapter ||
+  (!localForced && (process.env.HARNESS_MCP_ADAPTER === "1" || sharedTree));
+
+let command;
+let args;
+let cwd;
+let useShell = false;
+
+try {
+  if (adapterMode) {
+    if (!harnessTree) {
+      throw new Error("no harness tree found above " + start + "; cannot use the read-only adapter");
+    }
+    command = process.execPath;
+    args = [path.join(harnessTree, "features", ".harness", "bin", "codegraph-smb-mcp"),
+      "--root", harnessTree];
+    cwd = harnessTree;
+    process.stderr.write(
+      `[codegraph-mcp-guard] SMB read-only adapter (tree=${harnessTree}, marker=.smb-tree)\n`
+    );
+  } else {
+    const cli = codegraphCommand();
+    command = cli.command;
+    args = [...cli.prefix, "serve", "--mcp"];
+    useShell = !!cli.shell;
+    // Local mode always indexes the workspace itself, never an ancestor.
+    cwd = start;
+    const why = localForced
+      ? "forced local (--local / HARNESS_MCP_LOCAL=1)"
+      : (harnessTree ? "local-disk harness tree (no .smb-tree marker)" : "no harness");
+    process.stderr.write(
+      `[codegraph-mcp-guard] local writable server (cwd=${cwd}, reason=${why})\n`
+    );
+  }
+} catch (error) {
+  process.stderr.write(`[codegraph-mcp-guard] ${error.message}\n`);
+  process.exit(1);
+}
+
+const child = childProcess.spawn(command, args, {
+  cwd,
+  env: process.env,
+  stdio: "inherit",
+  windowsHide: true,
+  shell: useShell,
+});
+
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(sig, () => {
+    try { child.kill(sig); } catch { /* ignore */ }
+  });
+}
+
+child.on("error", (error) => {
+  process.stderr.write(`[codegraph-mcp-guard] failed to start: ${error.message}\n`);
+  process.exit(1);
+});
+child.on("exit", (code, signal) => {
+  if (signal) {
+    try { process.kill(process.pid, signal); } catch { process.exit(1); }
+  } else {
+    process.exit(code === null ? 1 : code);
+  }
+});

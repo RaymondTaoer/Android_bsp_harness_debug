@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# repo-git —— 在两个独立仓上执行 git（AOSP 主仓不在此列）。
+#
+# 用法：
+#   repo-git harness status
+#   repo-git harness add -A && repo-git harness commit -m "harness: ..."
+#   repo-git debugdoc status
+#   repo-git debugdoc add CLAUDE.md && repo-git debugdoc commit -m "docs(git): ..."
+#
+# 允许在 Windows/Samba 端由 Claude/Codex 提交这两个独立仓；AOSP 主仓仍禁止
+# 在 SMB 上 commit/push/tag。使用 -c safe.directory=* 避免 Samba 上的
+# dubious ownership 误报。
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+TREE_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+
+repo="${1:-}"
+shift || true
+case "$repo" in
+  harness)  dir="$TREE_ROOT/features" ;;
+  debugdoc) dir="$TREE_ROOT/debugdoc" ;;
+  -h|--help|'')
+    echo "usage: repo-git <harness|debugdoc> <git args...>" >&2
+    exit 2
+    ;;
+  *)
+    echo "error: 未知仓库 $repo（只支持 harness / debugdoc；AOSP 主仓不在此列）" >&2
+    exit 2
+    ;;
+esac
+
+[[ -d "$dir/.git" ]] || { echo "error: $dir 不是 git 仓" >&2; exit 2; }
+
+exec git -c safe.directory='*' -C "$dir" "$@"

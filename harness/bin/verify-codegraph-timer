@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Verify the deployed rk3562-codegraph-sync user timer without triggering a sync.
+#
+# Server usage:
+#   cd /home/<user>/workspace/RK3562Android
+#   bash features/.harness/bin/verify-codegraph-timer
+#   bash features/.harness/bin/verify-codegraph-timer --probe
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../lib/common.sh
+source "$SCRIPT_DIR/../lib/common.sh"
+
+TIMER="rk3562-codegraph-sync.timer"
+SERVICE="rk3562-codegraph-sync.service"
+TREE="${RK3562_ROOT:-$HARNESS_ROOT}"
+probe=0
+[[ "${1:-}" == "--probe" ]] && probe=1
+
+fails=0
+warns=0
+ok()   { printf '[ OK ] %s\n' "$*"; }
+warn() { printf '[WARN] %s\n' "$*"; warns=$((warns + 1)); }
+fail() { printf '[FAIL] %s\n' "$*"; fails=$((fails + 1)); }
+info() { printf '       %s\n' "$*"; }
+show_field() {
+  local unit="$1" key="$2"
+  systemctl --user show "$unit" -p "$key" --value 2>/dev/null || true
+}
+
+echo "============================================================"
+echo " CodeGraph timer verification"
+echo " host      : $(hostname 2>/dev/null || echo unknown)"
+echo " user      : $(id -un 2>/dev/null || echo unknown)"
+echo " source    : $TREE"
+echo " now       : $(date '+%Y-%m-%d %H:%M:%S %Z (dow=%u)')"
+echo "============================================================"
+
+if ! command -v systemctl >/dev/null 2>&1; then
+  fail "systemctl 不存在"
+else
+  if systemctl --user is-enabled "$TIMER" >/dev/null 2>&1; then
+    ok "$TIMER 已 enable"
+  else
+    fail "$TIMER 未 enable"
+  fi
+  active="$(show_field "$TIMER" ActiveState)"
+  [[ "$active" == "active" ]] && ok "timer ActiveState=active" || fail "timer ActiveState=${active:-unknown}"
+
+  linger="$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)"
+  [[ "$linger" == "yes" ]] && ok "user linger=yes" || fail "user linger=${linger:-unknown}；注销后 timer 可能停止"
+
+  timezone="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
+  [[ "$timezone" == "Asia/Shanghai" ]] && ok "时区=$timezone" \
+    || warn "时区=${timezone:-unknown}；OnCalendar 使用系统时区，必须确认是否符合预期"
+
+  next="$(show_field "$TIMER" NextElapseUSecRealtime)"
+  last="$(show_field "$TIMER" LastTriggerUSec)"
+  [[ -n "$next" && "$next" != "n/a" ]] && ok "下次触发：$next" || fail "没有可用的下次触发时间"
+  [[ -n "$last" && "$last" != "n/a" ]] && info "上次触发：$last" || warn "timer 尚未触发过"
+
+  service_active="$(show_field "$SERVICE" ActiveState)"
+  service_result="$(show_field "$SERVICE" Result)"
+  service_rc="$(show_field "$SERVICE" ExecMainStatus)"
+  service_started="$(show_field "$SERVICE" ExecMainStartTimestamp)"
+  service_exited="$(show_field "$SERVICE" ExecMainExitTimestamp)"
+  info "service: ActiveState=${service_active:-unknown} Result=${service_result:-unknown} ExecMainStatus=${service_rc:-unknown}"
+  info "service start=${service_started:-n/a} exit=${service_exited:-n/a}"
+  if [[ "$service_active" == "activating" ]]; then
+    warn "service 当前正在运行"
+  elif [[ "$service_result" == "success" || "$service_result" == "unknown" ]]; then
+    ok "service 最近结果=${service_result:-unknown}"
+  elif [[ -n "$service_result" && "$service_result" != "unknown" ]]; then
+    fail "service 最近结果=$service_result (rc=${service_rc:-?})"
+  fi
+
+  if [[ -n "$service_started" && "$service_exited" && "$service_started" != "n/a" && "$service_exited" != "n/a" ]]; then
+    start_epoch="$(date -d "$service_started" +%s 2>/dev/null || true)"
+    exit_epoch="$(date -d "$service_exited" +%s 2>/dev/null || true)"
+    if [[ "$start_epoch" =~ ^[0-9]+$ && "$exit_epoch" =~ ^[0-9]+$ ]]; then
+      info "最近运行耗时：$((exit_epoch - start_epoch))s"
+    fi
+  fi
+
+  path_value="$(
+    systemctl --user show-environment 2>/dev/null |
+      sed -n 's/^PATH=//p' |
+      head -1
+  )"
+  codegraph_path="$(command -v codegraph 2>/dev/null || true)"
+  if [[ -n "$codegraph_path" ]] &&
+     printf '%s' "$path_value" | tr ':' '\n' | grep -qxF "$(dirname "$codegraph_path")"; then
+    ok "user systemd PATH 包含 codegraph 目录"
+  elif [[ "$service_result" == "success" && "$service_rc" == "0" && -n "$codegraph_path" ]]; then
+    info "user manager PATH 未列出 $codegraph_path，但 service 通过登录 shell 成功执行"
+  else
+    warn "user systemd PATH 可能不包含 codegraph：${path_value:-unknown}"
+  fi
+
+  unit_path="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$TIMER"
+  if [[ -f "$unit_path" || -L "$unit_path" ]]; then
+    ok "已安装 timer：$unit_path"
+    if grep -Eq '^Persistent=(true|yes|1)$' "$unit_path" 2>/dev/null; then
+      warn "timer 设置了 Persistent=true，会补跑停机期间任务"
+    else
+      ok "timer 未开启 Persistent 补跑"
+    fi
+    if grep -q '^OnCalendar=Mon\.\.Sat 08\.\.21:00:00$' "$unit_path" 2>/dev/null; then
+      ok "OnCalendar=Mon..Sat 08..21:00:00"
+    else
+      warn "OnCalendar 与仓库预期不完全一致"
+    fi
+  else
+    fail "未找到已安装 timer：$unit_path"
+  fi
+
+  service_path="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE"
+  if [[ -f "$service_path" || -L "$service_path" ]]; then
+    ok "已安装 service：$service_path"
+    for key in \
+      'Environment=RK3562_ROOT=' \
+      'Environment=CG_STATUS_TIMEOUT=' \
+      'Environment=CG_SYNC_MAX_REINDEX=' \
+      'Environment=CG_SYNC_MAX_SECONDS=' \
+      'TimeoutStartSec='; do
+      if grep -qF "$key" "$service_path" 2>/dev/null; then
+        ok "service 包含 $key"
+      else
+        warn "service 缺少 $key"
+      fi
+    done
+  else
+    fail "未找到已安装 service：$service_path"
+  fi
+
+  echo "---- list-timers ----"
+  systemctl --user list-timers --all "$TIMER" --no-pager 2>&1 | sed 's/^/       /'
+  echo "---- calendar ----"
+  systemd-analyze calendar 'Mon..Sat 08..21:00:00' 2>&1 | sed 's/^/       /'
+  echo "---- recent service log ----"
+  journalctl --user -u "$SERVICE" -n 80 --no-pager 2>&1 | sed 's/^/       /'
+fi
+
+if command -v codegraph >/dev/null 2>&1; then
+  ok "codegraph=$(codegraph --version 2>/dev/null | tr -d '\r')"
+else
+  fail "服务器 PATH 中没有 codegraph"
+fi
+
+if [[ -d "$TREE" ]]; then
+  ok "源码树存在：$TREE"
+  if [[ -x "$TREE/features/.harness/bin/cg-sync-changed" || -f "$TREE/features/.harness/bin/cg-sync-changed" ]]; then
+    ok "cg-sync-changed 存在"
+  else
+    fail "cg-sync-changed 缺失"
+  fi
+  db_count="$(
+    find "$TREE" -mindepth 2 -maxdepth 8 -type f -path '*/.codegraph/codegraph.db' -print 2>/dev/null |
+      wc -l | tr -d ' '
+  )"
+  info "发现 CodeGraph DB：$db_count"
+else
+  fail "源码树不存在：$TREE"
+fi
+
+if (( probe == 1 )); then
+  echo "---- cg-sync-changed dry-run ----"
+  if (cd "$TREE" && bash features/.harness/bin/cg-sync-changed --dry-run); then
+    ok "变化检测 dry-run 完成"
+  else
+    fail "变化检测 dry-run 失败"
+  fi
+fi
+
+echo "============================================================"
+echo "SUMMARY fail=$fails warn=$warns probe=$probe"
+if (( fails > 0 )); then
+  echo "RESULT FAIL"
+  exit 1
+elif (( warns > 0 )); then
+  echo "RESULT WARN"
+  exit 0
+else
+  echo "RESULT PASS"
+  exit 0
+fi

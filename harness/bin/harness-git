@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# harness-git —— 在 harness 独立仓（features/）上执行 git，避免误操作 AOSP 主仓。
+#
+# 用法：
+#   bash features/.harness/bin/harness-git status
+#   bash features/.harness/bin/harness-git add -A
+#   bash features/.harness/bin/harness-git commit -m "harness: ..."
+#
+# 纪律：只操作 features/ 独立仓（AOSP 主仓仍禁止在 SMB 上提交）；
+# 服务器本地或 Samba 端均可提交，提交前先跑 smoke/doctor。
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# bin -> .harness -> features
+FEATURES_DIR="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
+
+exec git -c safe.directory='*' -C "$FEATURES_DIR" "$@"

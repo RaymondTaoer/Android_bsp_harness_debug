@@ -2,7 +2,7 @@
   features/.harness/templates/root-AGENTS.md
   树根 AGENTS.md 的精简骨架。由 agents-slim 填充 {{PLATFORM}} / {{PRODUCT}} / {{DTS}}。
 
-  设计原则（见 docs/TOKEN-EFFICIENCY.md 2.5）：
+  设计原则（见 docs/token-reduction-strategy.md）：
     - 根规则每轮都进上下文，只放「写错就出事」的纪律 + 「去哪查」的指针；
     - 项目事实放 features/harness.conf（唯一人工配置），不在这里重复；
     - 库清单放 cg-route --list（生成物），写进根文件必然过期；
@@ -34,11 +34,16 @@
 `cg-route` 的**最长前缀**；传一级目录时 codegraph 会静默返回提示而不报错，
 看起来就是"查不到"。
 
+同一叶子库、同一任务只跑一次 `cg-route` 并复用；仅切换叶子库、跨库链路或
+索引重建后重跑。`langs: unknown` 只表示路由表未记录，先跑
+`cg-assert langs <root>`，不要据此判定库不可用。
+
 ## 2. 四条红线
 
 1. `projectPath` = `cg-route` 命中的最长前缀；跨库链路逐段切换，说明"只到本库边界"。
 2. `INCOMPLETE` / `SKIP` / `TIMEOUT` / 「busy, retry」都**不是 PASS**，也不是"符号不存在"；
-   判环境未就绪。库状态 `STALE/MISSING/UNKNOWN/CORRUPT` 不得当成代码事实。
+   判环境未就绪。`STALE` 表示库仍可能可查但落后于 HEAD：稳定区域可有限使用，
+   近期改动必须用 ripgrep/源码复核；`MISSING/CORRUPT` 或真实查询失败才整体回退。
 3. 非索引文件（`.dts` `.dtsi` `.dtbo` `.bp` `.mk` `.xml` `.rc` `.cfg` `.aidl` `.hidl`
    `.sh` `.json`）与被排除的冷区 → **ripgrep**；codegraph 无结果不得断言"不存在"。
    语言以 `cg-assert langs <root>` 实测为准，不用扩展名白名单。
@@ -49,13 +54,14 @@
 
 `STATIC → BUILD → DEVICE → FEATURE`，缺一段即 `INCOMPLETE`。
 阈值必须**由人**写进 `features/<feature>/assertions.tsv`；
-改源码前 `check-drift` + `cg-assert impact`，交付前 `verify-<feature>.sh`。
+首次写源码前跑一次 `check-drift`；符号/接口影响面才跑 `cg-assert impact`；
+涉及该 feature 行为或证据时交付前跑一次 `verify-<feature>.sh`。
 退出码：`0` PASS / `1` 断言失败 / `2` 参数或配置错 / `3` 数据不可用（记 SKIP）。
 
 ## 4. 会话接力与预算
 
-- 新会话第一件事：`bash features/.harness/bin/handoff show <feature>`；
-  收尾 `handoff new --note … --blocker … --next …` + `handoff check`。
+- 跨会话续接或跨主机交接时：先 `handoff show <feature>`；短任务收尾只写
+  `handoff new --note … --blocker … --next …` + `handoff check`，不要每轮重复读取。
   **handoff 不是验收报告**，结论只认 verify 的 `RESULT` 行。
 - `bash features/.harness/bin/context-budget` 检查常驻体积与反模式。
 - 新增内容前先问：它是"每轮都需要的纪律"，还是"查一次就够的细节"？

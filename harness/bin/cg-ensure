@@ -39,6 +39,17 @@ done
 [[ -z "$targets" ]] && targets="${CODEGRAPH_MCP_TARGETS:-}"
 min_ver="${CODEGRAPH_MIN_VERSION:-1.6.0}"
 
+PY=""
+for c in python3 python; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys' >/dev/null 2>&1; then
+    PY="$c"
+    break
+  fi
+done
+network_flag=0
+source_is_network_fs "$HARNESS_ROOT" && network_flag=1
+project_native="$(to_native "$HARNESS_ROOT")"
+
 problems=0
 note() { printf '%-8s %s\n' "$1" "$2"; }
 
@@ -111,6 +122,60 @@ declare -A cfg_paths2=(
 
 client_state() {
   local id="$1" f="${cfg_paths[$1]:-}" f2="${cfg_paths2[$1]:-}"
+  if [[ "$id" == "claude" && -n "$PY" ]]; then
+    "$PY" - "$home_dir/.claude.json" "$project_native" "$network_flag" <<'PY'
+import json, sys
+path, project, network = sys.argv[1], sys.argv[2].replace('\\', '/').lower(), sys.argv[3] == '1'
+try:
+    data = json.load(open(path, encoding='utf-8'))
+except Exception:
+    print('missing')
+    raise SystemExit(0)
+project_cfg = {}
+for key, value in (data.get('projects') or {}).items():
+    if key.replace('\\', '/').lower() == project and isinstance(value, dict):
+        project_cfg = value
+        break
+server = ((project_cfg.get('mcpServers') or {}).get('codegraph')
+          or (data.get('mcpServers') or {}).get('codegraph'))
+disabled = 'codegraph' in (project_cfg.get('disabledMcpServers') or [])
+args = (server or {}).get('args') or []
+proxy = any('codegraph-smb-mcp' in str(value) for value in args)
+no_watch = '--no-watch' in args
+if not server:
+    print('missing')
+elif disabled or (network and not (proxy or no_watch)):
+    print('unsafe')
+else:
+    print('configured')
+PY
+    return
+  fi
+  if [[ "$id" == "codex" && -n "$PY" ]]; then
+    "$PY" - "$home_dir/.codex/config.toml" "$HARNESS_ROOT/.codex/config.toml" "$network_flag" <<'PY'
+import sys, tomllib
+global_path, project_path, network = sys.argv[1], sys.argv[2], sys.argv[3] == '1'
+def load(path):
+    try:
+        with open(path, 'rb') as stream:
+            return tomllib.load(stream)
+    except Exception:
+        return {}
+base = (load(global_path).get('mcp_servers') or {}).get('codegraph')
+override = (load(project_path).get('mcp_servers') or {}).get('codegraph')
+server = override or base
+args = (server or {}).get('args') or []
+proxy = any('codegraph-smb-mcp' in str(value) for value in args)
+no_watch = '--no-watch' in args
+if not server:
+    print('missing')
+elif network and not (proxy or no_watch):
+    print('unsafe')
+else:
+    print('configured')
+PY
+    return
+  fi
   [[ -n "$f" && -f "$f" ]] || f=""
   [[ -z "$f" && -n "$f2" && -f "$f2" ]] && f="$f2"
   if [[ -z "$f" ]]; then echo "unknown"; return; fi
@@ -132,6 +197,7 @@ need_install_targets=()
 for id in "${want_targets[@]}"; do
   case "$(client_state "$id")" in
     configured) note OK   "MCP 已注册：$id" ;;
+    unsafe)     note FAIL "MCP 权限边界不安全：$id（SMB 未使用 no-watch/只读适配器）"; problems=$((problems + 1)) ;;
     missing)    note MISS "MCP 未注册：$id"; problems=$((problems + 1)); need_install_targets+=("$id") ;;
     *)          note WARN "未找到 $id 配置（可能未安装该客户端）" ;;
   esac

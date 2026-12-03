@@ -23,13 +23,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=../lib/common.sh
 source "$SCRIPT_DIR/../lib/common.sh"
 
+ROOTS_TSV="$(query_roots_tsv)"
+
 usage() {
   cat <<'EOF'
-usage: cg-assert env [--probe]
+usage: cg-assert env [--probe] [--only <path|root>]
        cg-assert fresh <path|root>
        cg-assert langs <root>
        cg-assert exists <root> <symbol>
        cg-assert impact <root> <symbol> [repos.tsv]
+
+env --probe 串行探测所有库（36+ 个 × 45s）；日常检查请用 --only 指定单库，
+或先用 cg-audit / cg-assert fresh。
 EOF
 }
 
@@ -41,7 +46,7 @@ root_abs() {
 }
 
 cmd_env() {
-  local probe="${1:-0}"
+  local probe="${1:-0}" only="${2:-}"
   local rc=0 seen="" dir mcp db langs dbroot state detail
   # --probe：真正打一次查询，识别"mtime 很新但库已损坏"的假绿。
   # 网络盘上单根 query 可能 >90s（实测 frameworks/system/hardware/packages/kernel 均超时），
@@ -52,13 +57,30 @@ cmd_env() {
   # 且 timeout 杀掉父进程后 codegraph 的子进程会残留（实测积压 42 个 node.exe），
   # 导致越跑越慢。串行时每个 query 都能被干净回收。
   local probe_timeout="${CG_PROBE_TIMEOUT:-45}"
+  # --only：接受路径（走 route_for）或已登记的 db_root，避免全库串行探测。
+  if [[ -n "$only" ]]; then
+    local orc=0 oroute only_db
+    oroute="$(route_for "$only")" || orc=$?
+    if (( orc == 0 )); then
+      IFS=$'\t' read -r _ _ _ _ only_db <<<"$oroute"
+      only="$only_db"
+    fi
+  fi
   local -a dbroots=()
   while IFS=$'\t' read -r dir mcp db langs dbroot || [[ -n "${dir:-}" ]]; do
     [[ -z "${dir:-}" || "$dir" == \#* ]] && continue
+    [[ -n "$only" && "$dbroot" != "$only" ]] && continue
     case " $seen " in *" $dbroot "*) continue ;; esac
     seen="$seen $dbroot"
     dbroots+=("$dbroot")
   done < "$ROOTS_TSV"
+  if (( ${#dbroots[@]} == 0 )); then
+    echo "error: --only 未匹配任何已登记库：${only:-<empty>}" >&2
+    return 2
+  fi
+  if [[ "$probe" == 1 ]] && (( ${#dbroots[@]} > 8 )); then
+    echo "note: 串行探测 ${#dbroots[@]} 个库、每库上限 ${probe_timeout}s；日常请用 --only <root>" >&2
+  fi
 
   local -a states=() details=()
   local br
@@ -163,14 +185,20 @@ cmd_langs() {
 }
 
 cmd_exists() {
-  local root="${1:-}" symbol="${2:-}" abs out
+  local root="${1:-}" symbol="${2:-}" abs out rc
   [[ -n "$root" && -n "$symbol" ]] || { usage >&2; return 2; }
   have_codegraph || { echo "data-unavailable: codegraph 未安装" >&2; return 3; }
   abs="$(root_abs "$root")"
-  out="$(codegraph query -p "$(to_native "$abs")" -l 20 "$symbol" 2>&1)" || {
+  out="$(codegraph_to "${CG_QUERY_TIMEOUT:-60}" "$(to_native "$abs")" query -l 20 "$symbol")"
+  rc=$?
+  if (( rc == 137 || rc == 124 )); then
+    echo "data-unavailable: codegraph query 超过 ${CG_QUERY_TIMEOUT:-60}s 未完成（网络盘过慢）" >&2
+    return 3
+  fi
+  if (( rc != 0 )); then
     echo "data-unavailable: codegraph query 失败：$(printf '%s' "$out" | head -n 3)" >&2
     return 3
-  }
+  fi
   if ! printf '%s' "$out" | grep -q 'Search Results'; then
     echo "data-unavailable: 输出格式无法识别" >&2
     return 3
@@ -184,14 +212,20 @@ cmd_exists() {
 }
 
 cmd_impact() {
-  local root="${1:-}" symbol="${2:-}" repos="${3:-}" abs out files f r owner offenders="" checked=0
+  local root="${1:-}" symbol="${2:-}" repos="${3:-}" abs out rc files f r owner offenders="" checked=0
   [[ -n "$root" && -n "$symbol" ]] || { usage >&2; return 2; }
   have_codegraph || { echo "data-unavailable: codegraph 未安装" >&2; return 3; }
   abs="$(root_abs "$root")"
-  out="$(codegraph impact -p "$(to_native "$abs")" "$symbol" 2>&1)" || {
+  out="$(codegraph_to "${CG_IMPACT_TIMEOUT:-120}" "$(to_native "$abs")" impact "$symbol")"
+  rc=$?
+  if (( rc == 137 || rc == 124 )); then
+    echo "data-unavailable: codegraph impact 超过 ${CG_IMPACT_TIMEOUT:-120}s 未完成（网络盘过慢）" >&2
+    return 3
+  fi
+  if (( rc != 0 )); then
     echo "data-unavailable: codegraph impact 失败：$(printf '%s' "$out" | head -n 3)" >&2
     return 3
-  }
+  fi
   if ! printf '%s' "$out" | grep -q 'Impact of changing'; then
     echo "data-unavailable: impact 输出格式无法识别" >&2
     return 3
@@ -230,7 +264,17 @@ cmd_impact() {
 sub="${1:-}"
 shift || true
 case "$sub" in
-  env)    if [[ "${1:-}" == "--probe" ]]; then cmd_env 1; else cmd_env 0; fi ;;
+  env)
+    probe=0; only=""
+    while (($# > 0)); do
+      case "$1" in
+        --probe) probe=1; shift ;;
+        --only) only="${2:-}"; shift 2 ;;
+        *) echo "error: env 不支持参数 $1（只认 --probe / --only）" >&2; exit 2 ;;
+      esac
+    done
+    cmd_env "$probe" "$only"
+    ;;
   fresh)  cmd_fresh "${1:-}" ;;
   langs)  cmd_langs "${1:-}" ;;
   exists) cmd_exists "${1:-}" "${2:-}" ;;

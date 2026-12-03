@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# features/.harness/bin/cg-sync-changed
+# 服务器本地盘使用：检测各叶子库变化，只增量同步需要更新的 CodeGraph 库。
+#
+# 用法：
+#   bash features/.harness/bin/cg-sync-changed --dry-run
+#   bash features/.harness/bin/cg-sync-changed
+#   bash features/.harness/bin/cg-sync-changed --only device/rockchip
+#   bash features/.harness/bin/cg-sync-changed --force --only system
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../lib/common.sh
+source "$SCRIPT_DIR/../lib/common.sh"
+
+BIN="$SCRIPT_DIR"
+STATE_DIR="$HARNESS_ROOT/features/.harness/.state"
+LOCK_FILE="$STATE_DIR/cg-sync-changed.lock"
+CONF="${HARNESS_CONF:-$HARNESS_ROOT/features/harness.conf}"
+status_timeout="${CG_STATUS_TIMEOUT:-30}"
+max_heavy="${CG_SYNC_MAX_REINDEX:-3}"
+max_seconds="${CG_SYNC_MAX_SECONDS:-14400}"
+dry=0
+force=0
+declare -a selected=()
+
+usage() {
+  sed -n '3,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+while (($# > 0)); do
+  case "$1" in
+    --dry-run) dry=1; shift ;;
+    --force) force=1; shift ;;
+    --only)
+      [[ $# -ge 2 ]] || { echo "error: --only 需要叶子库路径" >&2; exit 2; }
+      selected+=("$2"); shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "error: 未知参数 $1" >&2; exit 2 ;;
+  esac
+done
+
+have_codegraph() { command -v codegraph >/dev/null 2>&1; }
+have_codegraph || { echo "error: codegraph 未安装" >&2; exit 3; }
+[[ -f "$CONF" ]] || { echo "error: 配置不存在：$CONF" >&2; exit 2; }
+# shellcheck disable=SC1090
+source "$CONF"
+
+if (( dry == 0 )) && source_is_network_fs "$HARNESS_ROOT"; then
+  echo "error: 不允许在网络文件系统上同步 CodeGraph：$HARNESS_ROOT" >&2
+  echo "       fs=$(network_fs_type "$HARNESS_ROOT")；请到服务器本地源码树执行。" >&2
+  exit 3
+fi
+
+cg_ver="$(codegraph --version 2>/dev/null | tr -d 'v \r\n')"
+min_ver="${CODEGRAPH_MIN_VERSION:-1.6.0}"
+if [[ -n "$cg_ver" ]] && ! awk -v a="$cg_ver" -v b="$min_ver" 'BEGIN {
+  n=split(a,x,"."); m=split(b,y,".");
+  for(i=1;i<=3;i++){xi=(i<=n?x[i]:0)+0; yi=(i<=m?y[i]:0)+0;
+    if(xi>yi) exit 0; if(xi<yi) exit 1}
+  exit 0
+}'; then
+  echo "error: codegraph $cg_ver 低于 CODEGRAPH_MIN_VERSION=$min_ver" >&2
+  exit 3
+fi
+
+[[ "$status_timeout" =~ ^[0-9]+$ ]] || { echo "error: CG_STATUS_TIMEOUT 必须是整数秒" >&2; exit 2; }
+[[ "$max_heavy" =~ ^[0-9]+$ ]] || { echo "error: CG_SYNC_MAX_REINDEX 必须是整数" >&2; exit 2; }
+[[ "$max_seconds" =~ ^[0-9]+$ ]] || { echo "error: CG_SYNC_MAX_SECONDS 必须是整数秒" >&2; exit 2; }
+
+PY=""
+for c in python3 python; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys' >/dev/null 2>&1; then
+    PY="$c"; break
+  fi
+done
+[[ -n "$PY" ]] || { echo "error: 未找到可用的 Python" >&2; exit 3; }
+
+if (( dry == 0 )); then
+  mkdir -p "$STATE_DIR"
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$LOCK_FILE"
+    if ! flock -n 9; then
+      echo "SKIP  已有 cg-sync-changed 正在运行"
+      exit 0
+    fi
+  fi
+fi
+
+declare -a roots=()
+if ((${#selected[@]})); then
+  roots=("${selected[@]}")
+else
+  mapfile -t roots < <(awk -F'\t' '!/^#/ && NF>=5 {print $5}' "$ROOTS_TSV" | sort -u)
+fi
+
+action_for() {
+  local root="$1" abs json
+  abs="$HARNESS_ROOT/$root"
+  if [[ ! -d "$abs/.codegraph" ]]; then
+    printf 'init\n'
+    return 0
+  fi
+  if command -v timeout >/dev/null 2>&1; then
+    json="$(timeout -s KILL "$status_timeout" codegraph status -j "$(to_native "$abs")" 2>/dev/null)"
+  else
+    json="$(codegraph status -j "$(to_native "$abs")" 2>/dev/null)"
+  fi
+  if (( $? != 0 )); then
+    printf 'error\n'
+    return 0
+  fi
+  printf '%s' "$json" | "$PY" -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    print("error")
+    raise SystemExit(0)
+pending = data.get("pendingChanges") or {}
+index = data.get("index") or {}
+if not isinstance(pending, dict) or not isinstance(index, dict):
+    print("error")
+    raise SystemExit(0)
+try:
+    changed = any(int(value or 0) > 0 for value in pending.values())
+except (TypeError, ValueError):
+    print("error")
+    raise SystemExit(0)
+if data.get("rebuildInProgress") or index.get("state") == "building":
+    print("busy")
+elif data.get("reindexRecommended") or index.get("reindexRecommended"):
+    print("reindex")
+elif changed or data.get("worktreeMismatch"):
+    print("sync")
+else:
+    print("none")
+'
+}
+
+failed=0
+planned=0
+synced=0
+heavy_done=0
+deferred=0
+started=$SECONDS
+for root in "${roots[@]}"; do
+  [[ -z "$root" ]] && continue
+  if [[ ! -d "$HARNESS_ROOT/$root" ]]; then
+    echo "SKIP  $root（目录不存在）"
+    continue
+  fi
+
+  action="$(action_for "$root")" || action="error"
+  if [[ ! "$action" =~ ^(none|error|busy|init|sync|reindex)$ ]]; then
+    echo "FAIL  $root（codegraph status 返回无法识别的结果）"
+    failed=1
+    continue
+  fi
+  if (( force == 1 && action != "init" && action != "error" && action != "busy" )); then
+    action="reindex"
+  fi
+  if (( SECONDS - started >= max_seconds )); then
+    echo "DEFER $root（达到本轮时间预算 ${max_seconds}s）"
+    deferred=$((deferred + 1))
+    continue
+  fi
+  if [[ "$action" == "init" || "$action" == "reindex" ]] && (( heavy_done >= max_heavy )); then
+    echo "DEFER $root（本轮重/初始化预算 ${max_heavy} 已用完）"
+    deferred=$((deferred + 1))
+    continue
+  fi
+  case "$action" in
+    none)
+      echo "OK    $root（已是最新）"
+      ;;
+    error)
+      echo "FAIL  $root（codegraph status 失败）"
+      failed=1
+      ;;
+    busy)
+      echo "SKIP  $root（索引正在构建）"
+      ;;
+    init|sync|reindex)
+      planned=$((planned + 1))
+      if (( dry == 1 )); then
+        echo "PLAN  $root（$action）"
+        continue
+      fi
+      args=(--no-bench --only "$root")
+      case "$action" in
+        init) : ;;
+        sync) args=(--sync-only "${args[@]}") ;;
+        reindex) args=(--force "${args[@]}") ;;
+      esac
+      echo "RUN   $root（$action）"
+      if bash "$BIN/cg-build-server" "${args[@]}"; then
+        synced=$((synced + 1))
+        [[ "$action" == "init" || "$action" == "reindex" ]] && heavy_done=$((heavy_done + 1))
+      else
+        echo "FAIL  $root（cg-build-server 失败）"
+        failed=1
+      fi
+      ;;
+  esac
+done
+
+echo "SUMMARY planned=$planned synced=$synced failed=$failed deferred=$deferred dry_run=$dry"
+(( failed == 0 )) || exit 1

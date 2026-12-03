@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# sync-root-rules —— 把树根规则/客户端配置快照到 harness 仓内。
+#
+# 根文件在 AOSP 树根，不在 features/ 仓的工作树内。为了让 harness 仓能版本化
+# 规则，本脚本复制一份快照；根文件仍是唯一事实源。
+#
+# 用法：
+#   sync-root-rules              复制（覆盖快照）
+#   sync-root-rules --check      只比对；有漂移返回 1
+#   sync-root-rules --dry-run    只打印将复制的内容
+#
+# 退出码：0 一致/已同步；1 检测到漂移（--check）；2 参数错
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../lib/common.sh
+source "$SCRIPT_DIR/../lib/common.sh"
+
+check=0; dry=0
+while (($# > 0)); do
+  case "$1" in
+    --check) check=1; shift ;;
+    --dry-run) dry=1; shift ;;
+    -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "error: 未知参数 $1" >&2; exit 2 ;;
+  esac
+done
+
+DEST="$HARNESS_ROOT/features/.harness/root-rules"
+mkdir -p "$DEST" 2>/dev/null || true
+
+# 源|快照名
+declare -a PAIRS=(
+  "$HARNESS_ROOT/CLAUDE.md|CLAUDE.md"
+  "$HARNESS_ROOT/AGENTS.md|AGENTS.md"
+  "$HARNESS_ROOT/.claude/settings.json|claude-settings.json"
+  "$HARNESS_ROOT/.codex/config.toml|codex-config.toml"
+)
+
+drift=0; synced=0; skipped=0
+for pair in "${PAIRS[@]}"; do
+  src="${pair%%|*}"
+  name="${pair#*|}"
+  dst="$DEST/$name"
+  if [[ ! -f "$src" ]]; then
+    echo "SKIP  $src（不存在）"
+    skipped=$((skipped + 1))
+    continue
+  fi
+  if (( check == 1 )); then
+    if [[ ! -f "$dst" ]]; then
+      echo "DRIFT $name（快照缺失）"
+      drift=$((drift + 1))
+    elif ! cmp -s "$src" "$dst"; then
+      echo "DRIFT $name（根文件已变，需 sync-root-rules）"
+      drift=$((drift + 1))
+    fi
+  elif (( dry == 1 )); then
+    echo "[dry-run] cp $src -> $dst"
+  else
+    cp -f "$src" "$dst"
+    echo "synced $name"
+    synced=$((synced + 1))
+  fi
+done
+
+if (( check == 1 )); then
+  if (( drift > 0 )); then
+    echo "SUMMARY drift=$drift skipped=$skipped"
+    echo 'RESULT DRIFT'
+    exit 1
+  fi
+  echo 'RESULT PASS'
+  exit 0
+fi
+if (( dry == 1 )); then
+  echo 'RESULT DRY-RUN'
+  exit 0
+fi
+echo "SUMMARY synced=$synced skipped=$skipped"
+echo 'RESULT PASS'
+exit 0

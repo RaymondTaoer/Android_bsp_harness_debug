@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # features/.harness/bin/cg-route
-# 路径 -> 一级根 / 真实 MCP 调用形式 / CLI 参数 / 库新鲜度。
+# 路径 -> 叶子库 / 真实 MCP 调用形式 / CLI 参数；默认不扫描 Git 状态。
 #
 # 【事实】客户端只注册了一个 MCP server：codegraph（codegraph serve --mcp）。
 #         工具名为 codegraph_explore / _search / _node / _callers / _callees / _impact / _files / _status，
 #         选根参数是 projectPath（不是 --root，也不是按根拆分的 server）。
 #
 # 用法：
-#   cg-route <path>            人读输出
+#   cg-route <path>            人读快速输出
+#   cg-route --status <path>   额外检查 HEAD 新鲜度（SMB 上可能较慢）
 #   cg-route --quiet <path>    机器可读：dir<TAB>tag<TAB>db_root
 #   cg-route --list            列出路由表
 #
@@ -18,17 +19,23 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=../lib/common.sh
 source "$SCRIPT_DIR/../lib/common.sh"
 
+# The generated route table is shared through SMB. Use the local query cache
+# when available; leaf project paths inside it remain tree-relative.
+ROOTS_TSV="$(query_roots_tsv)"
+
 usage() {
   cat <<'EOF'
-usage: cg-route [--quiet] <path>
+usage: cg-route [--quiet|--status] <path>
        cg-route --list
 
   --quiet   机器可读：dir<TAB>tag<TAB>db_root
+  --status  检查数据库相对 HEAD 的新鲜度（不检查未提交改动）
   --list    打印路由表
 EOF
 }
 
 quiet=0
+check_status=0
 case "${1:-}" in
   --list)
     [[ -f "$ROOTS_TSV" ]] || { echo "error: 路由表缺失 $ROOTS_TSV" >&2; exit 2; }
@@ -36,6 +43,7 @@ case "${1:-}" in
     exit 0
     ;;
   --quiet) quiet=1; shift ;;
+  --status) check_status=1; shift ;;
   -h|--help) usage; exit 0 ;;
 esac
 
@@ -61,22 +69,34 @@ if [[ "$quiet" -eq 1 ]]; then
   exit 0
 fi
 
-db_abs="$HARNESS_ROOT/$db_root/.codegraph/codegraph.db"
-status_line="$(db_status "$db_root")"
-status_state="${status_line%%$'\t'*}"
-status_detail="${status_line#*$'\t'}"
 native_root="$(to_native "$HARNESS_ROOT/$db_root")"
+db_abs="$HARNESS_ROOT/$db_root/.codegraph/codegraph.db"
+status_state="not_checked"
+status_detail="use cg-route --status for HEAD-age check; uncommitted changes are not covered"
+status_hint=""
+if (( check_status == 1 )); then
+  status_line="$(db_status "$db_root")"
+  status_state="${status_line%%$'\t'*}"
+  status_detail="${status_line#*$'\t'}"
+  if [[ "$status_state" == stale ]]; then
+    status_hint="
+db_hint:     index older than HEAD; stable code may use it, recent changes require source verification"
+  fi
+fi
+if [[ "$langs" == unknown ]]; then
+  langs="$langs (run: cg-assert langs $db_root)"
+fi
 
 cat <<EOF
 归属库（projectPath 目录）：$root
 mcp_server:  codegraph（唯一 server；不是按根拆分的 server）
 mcp_arg:     projectPath=$native_root
-mcp_tools:   codegraph_explore | codegraph_search | codegraph_node | codegraph_callers | codegraph_callees | codegraph_impact
+mcp_tools:   codegraph_explore（必须传本行下面的 projectPath）
 cli:         codegraph explore -p "$native_root" "<query>"
 dsh:         projectPath=$native_root
 db_root:     $db_root
 db:          $db_abs
-db_status:   $status_state ($status_detail)
+db_status:   $status_state ($status_detail)$status_hint
 langs:       $langs
 EOF
 
