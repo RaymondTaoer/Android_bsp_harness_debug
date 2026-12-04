@@ -43,13 +43,13 @@ done
 
 # ---- 3. cg-route：注册路径命中，冷路径拒绝 ----
 first="${leaves[0]}"
-route_out="$(timeout 20 bash "$BIN/cg-route" "$first" 2>&1)"; route_rc=$?
+route_out="$(HARNESS_METRICS_DISABLE=1 timeout 20 bash "$BIN/cg-route" "$first" 2>&1)"; route_rc=$?
 if (( route_rc == 0 )) && printf '%s' "$route_out" | grep -q '^mcp_arg:.*projectPath='; then
   ok "cg-route 命中：$first"
 else
   bad "cg-route 未按预期命中：$first" "$(printf '%s' "$route_out" | head -3)"
 fi
-timeout 20 bash "$BIN/cg-route" "kernel-5.10/drivers/scsi" >/dev/null 2>&1
+HARNESS_METRICS_DISABLE=1 timeout 20 bash "$BIN/cg-route" "kernel-5.10/drivers/scsi" >/dev/null 2>&1
 (( $? == 1 )) && ok "cg-route 拒绝未登记冷路径" || bad "cg-route 未拒绝冷路径"
 
 # ---- 4. cg-assert fresh：单库状态可判定 ----
@@ -84,6 +84,14 @@ if (( adapter_rc == 0 )) && printf '%s' "$adapter_out" | grep -q '^RESULT PASS';
   ok "SMB 适配器回归通过（$(printf '%s' "$adapter_out" | grep -c '^PASS') 项）"
 else
   bad "SMB 适配器回归失败" "$(printf '%s' "$adapter_out" | tail -5)"
+fi
+
+# ---- 7b. metrics 回归 ----
+metrics_out="$(timeout 60 bash "$TESTS_DIR/test-metrics.sh" 2>&1)"; metrics_rc=$?
+if (( metrics_rc == 0 )) && printf '%s' "$metrics_out" | grep -q '^RESULT PASS'; then
+  ok "metrics 回归通过（$(printf '%s' "$metrics_out" | grep -c '^PASS') 项）"
+else
+  bad "metrics 回归失败" "$(printf '%s' "$metrics_out" | tail -5)"
 fi
 
 # ---- 8. cg-audit 可运行（FAIL 由 audit 自己报告，不在 smoke 重复判失败）----

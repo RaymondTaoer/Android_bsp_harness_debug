@@ -34,6 +34,7 @@ declare -a PAIRS=(
   "$HARNESS_ROOT/CLAUDE.md|CLAUDE.md"
   "$HARNESS_ROOT/AGENTS.md|AGENTS.md"
   "$HARNESS_ROOT/.claude/settings.json|claude-settings.json"
+  "$HARNESS_ROOT/.opencode/settings.json|opencode-settings.json"
   "$HARNESS_ROOT/.codex/config.toml|codex-config.toml"
 )
 

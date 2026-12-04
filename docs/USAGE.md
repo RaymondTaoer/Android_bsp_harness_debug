@@ -82,6 +82,9 @@ MCP 默认只有 `codegraph_explore`；`callers/callees/impact/node/files/status
 | `install-windows-mcp.ps1` | 同上，ASCII 薄壳转调 Node |
 | `publish-scrub` | 发布前清理敏感/临时内容 |
 | `harness-lease enter|status|leave` | 双主机协作租约 |
+| `harness-metrics report [--days N|--today|--all]` | 验收 RESULT 分布、INCOMPLETE 比例、route 命中率、ripgrep 占比周趋势 |
+| `harness-metrics status/path/prune/record-*` | 今日视图、数据路径、保留期清理、手工记录 |
+| `harness-metrics-hook` | PostToolUse hook 入口（自动记 CLI codegraph/ripgrep，不手动调用） |
 | `repo-git harness|debugdoc ...` | 在两个独立仓执行 git（Samba 端可提交；不碰 AOSP 主仓） |
 | `harness-git ...` | 等价 `repo-git harness`（兼容旧用法） |
 | `sync-root-rules [--check]` | 把根 `CLAUDE.md`/`AGENTS.md`/客户端配置快照进 harness 仓 |

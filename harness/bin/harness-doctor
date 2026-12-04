@@ -281,7 +281,7 @@ PY
 fi
 
 # ---- 5. 生成器与索引位置 ----
-for s in sync-agent-rules cg-route cg-build-server cg-sync-changed codegraph-smb-mcp codegraph-mcp-guard cg-audit verify-codegraph-timer repo-git sync-root-rules; do
+for s in sync-agent-rules cg-route cg-build-server cg-sync-changed codegraph-smb-mcp codegraph-mcp-guard cg-audit verify-codegraph-timer repo-git sync-root-rules harness-metrics harness-metrics-hook; do
   [[ -f "$HARNESS_ROOT/features/.harness/bin/$s" ]] && ok "存在 features/.harness/bin/$s" || fail "缺少 features/.harness/bin/$s"
 done
 [[ -f "$HARNESS_ROOT/CLAUDE.md" ]] && ok "根约束 CLAUDE.md 存在" || fail "缺少根 CLAUDE.md"

@@ -11,8 +11,14 @@
 | 叶子库、`projectPath`、健康与体量 | `cg-route --list`、`cg-assert`、`cg-bench`、`cg-audit` |
 | 跨会话接力 | `handoff` |
 | 设备、刷机、专项流程 | `.claude/skills/`、`features/.harness/docs/` |
+| debugdoc 文档定位 | `debugdoc/KB.md` 路由表 → `debugdoc/index/debugdoc-*.md`；全量清单 `index/_index.json`、`_idmap.json`（只 rg，禁整读） |
 
 主目标 RK3562 Android 13 AOSP。库清单禁止凭记忆维护。
+
+提示词含 `debugdoc` 且用户直接给出文档路径时，先核实该路径；路径不存在、内容不符或
+类别错位，**立即查 `debugdoc/index/_index.json` 总清单**（辅以 L1 分类索引和
+`docs/debug/resolved-ledger.tsv`）按主题/关键词命中正确文档，不得停在被给的错误路径
+上，也不得臆测其内容。命中后按 `KB.md` 的 R3–R6 披露与引用规则执行。
 
 ## 2. 双主机边界
 
@@ -86,6 +92,9 @@
 `STATIC -> BUILD -> DEVICE -> FEATURE` 按需裁剪；阈值由人写入
 `features/<feature>/assertions.tsv`，不得代码预置。`RESULT PASS` 才算通过；
 `0` PASS、`1` 失败、`2` 参数/配置错、`3` 数据不可用或 SKIP。
+
+验收脚本自动写 metrics；用 `harness-metrics report --days 28` 看 RESULT/INCOMPLETE、
+cg-route 命中率与 ripgrep 占比趋势。数据只在 `.state/metrics/`，见 docs/METRICS.md。
 
 ## 8. 输出与协作
 

@@ -363,6 +363,39 @@ db_status() {
   fi
 }
 
+# ---- 轻量度量（本地 TSV，不进上下文、不进 git） ----
+#
+# 事件表：epoch<TAB>iso<TAB>host<TAB>event<TAB>feature<TAB>result<TAB>pass<TAB>fail<TAB>skip<TAB>value<TAB>note
+# 用途：验收 RESULT 分布 / INCOMPLETE 比例、cg-route 命中率、codegraph 与 ripgrep 使用量。
+# 写失败绝不影响主流程；HARNESS_METRICS_DISABLE=1 可关闭。
+#
+# 【合并记录 2026-12-04】函数体取自上游同名实现。上游同时对 canon_path() 做了
+# “/x/ 开头的盘符路径跳过 cygpath”的改动，本地**未采纳**：那会让 /y/... 与 Y:/...、
+# C:/Users/.../Temp 与 /tmp 重新分叉，路由前缀永不匹配。canon_path() 保持本地实现。
+metrics_record() {
+  [[ "${HARNESS_METRICS_DISABLE:-0}" == "1" ]] && return 0
+  local event="${1:-}" feature="${2:-}" result="${3:-}"
+  local pass="${4:-}" fail="${5:-}" skip="${6:-}" note="${7:-}"
+  local dir f epoch iso host
+  dir="${HARNESS_METRICS_DIR:-$HARNESS_ROOT/features/.harness/.state/metrics}"
+  f="$dir/events.tsv"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  if [[ ! -f "$f" ]]; then
+    printf 'epoch\tiso\thost\tevent\tfeature\tresult\tpass\tfail\tskip\tvalue\tnote\n' \
+      > "$f" 2>/dev/null || return 0
+  fi
+  epoch="$(date +%s 2>/dev/null || echo 0)"
+  iso="$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || echo -)"
+  host="$(uname -n 2>/dev/null || echo unknown)"
+  note="${note//$'\t'/ }"
+  note="${note//$'\r'/ }"
+  note="${note//$'\n'/ }"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t1\t%s\n' \
+    "$epoch" "$iso" "$host" "$event" "$feature" "$result" \
+    "$pass" "$fail" "$skip" "$note" >> "$f" 2>/dev/null || true
+  return 0
+}
+
 feature_from_env_or_file() {
   local f="${FEATURE_NAME:-}"
   if [[ -z "$f" && -f "$HARNESS_ROOT/features/CURRENT_FEATURE" ]]; then

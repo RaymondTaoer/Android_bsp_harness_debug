@@ -256,11 +256,17 @@ fi
 
 echo "SUMMARY PASS=$pass FAIL=$fail SKIP=$skip"
 if (( fail > 0 )); then
-  echo "RESULT FAIL"; exit 1
-elif (( skip > 0 && allow_skip == 0 )); then
-  echo "RESULT INCOMPLETE"; exit 1
+  verdict=FAIL
 elif (( skip > 0 )); then
-  echo "RESULT INCOMPLETE"; exit 0
+  verdict=INCOMPLETE
 else
-  echo "RESULT PASS"; exit 0
+  verdict=PASS
 fi
+metrics_record verify "$FEATURE" "$verdict" "$pass" "$fail" "$skip" \
+  "demo=$demo log=${build_log:-none} metrics=${metrics_csv:-none}"
+echo "RESULT $verdict"
+case "$verdict" in
+  PASS) exit 0 ;;
+  INCOMPLETE) (( allow_skip == 1 )) && exit 0 || exit 1 ;;
+  *) exit 1 ;;
+esac

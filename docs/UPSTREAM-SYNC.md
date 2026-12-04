@@ -5,6 +5,9 @@
 - **目标**：本仓库 `main`，起点 HEAD `29c69f4`
 - **硬约束**：只收框架；`docs/kb/`、`debugdoc/`、KB 正文、评估报告、原理图/客户资料永不入索引
 - **比对口径**：99 个映射项逐文件 `cmp` → 新增 6 / 相同 75 / 内容不同 18。
+- **状态**：18 项内容不同 → 18 项已于 **2026-12-04 17:20 由人工裁决并合并**（10 项吸收上游、8 项继续保留本地）；
+  本轮结束后比对结果为 **新增 0 / 相同 90 / 差 9**，剩下 9 项全是刻意分叉。合并明细见第 6 节，
+  第 2.1 节保留合并前的差异快照作为证据。
   `diff` 摘要用 `diff -u --strip-trailing-cr`（两侧工作区均为 CRLF，否则整文件噪声）；
   `-` 为仓库侧独有行，`+` 为上游侧独有行。
 
@@ -29,7 +32,7 @@
 
 按不变式「内容不同一律不覆盖」全部保持仓库现状，仅登记。mtime 均为上游侧时间。
 
-### 2.1 待人工合并（10 项，上游新增能力）
+### 2.1 本节为合并前快照（10 项，已于 17:20 合并，明细见第 6 节）
 
 #### `harness/bin/cg-route`
 
@@ -519,14 +522,20 @@
 
 ## 4. 验证
 
-| 项 | 结果 |
+| 项 | 结果（合并后 17:2x 复测） |
 |---|---|
-| `bash harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=80 FAIL=0 SKIP=14` —— **PASS**（SKIP 由 13 变 14，因 `bash -n` 扫描新增的 `harness-metrics-hook.py` 按 shebang 记 SKIP） |
-| `bash -n` 新增脚本 | `harness-metrics`、`harness-metrics-hook`、`tests/test-metrics.sh` 全部通过 |
-| `ast.parse` | `harness-metrics-hook.py` 通过 |
-| `bash harness/tests/test-metrics.sh` | **`pass=1 fail=9`（红）**，见下方说明 |
+| `bash harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=80 FAIL=0 SKIP=14` —— **PASS** |
+| `bash harness/tests/test-smb-adapter.sh` | `SUMMARY pass=12 fail=0` → **PASS**（`codegraph-smb-mcp` 改动后复测） |
+| `bash harness/tests/test-metrics.sh` | `SUMMARY pass=9 fail=0`（1 项 SKIP）→ **PASS**（合并前为 1/9 红） |
+| `bash -n` 改动脚本 | `common.sh`、`cg-route`、`harness-doctor`、`sync-root-rules`、`harness-metrics`、`verify-feature.sh`、`smoke-harness.sh` 全部通过 |
+| `node --check` / `json` 解析 | `codegraph-smb-mcp` 通过；`claude-settings.json` 可解析 |
 
-### 4.1 已知缺口：metrics 子系统尚未生效（阻塞在 `lib/common.sh`）
+### 4.1 合并前缺口（已消除，仅留档）
+
+首次同步只复制了 metrics 的可执行入口、未动受保护的 `lib/common.sh`，导致
+`harness-metrics: metrics_record: command not found`、`test-metrics.sh` 为 `pass=1 fail=9`。
+该缺口已在人工合并中修掉：`metrics_record()` 整段落入 `lib/common.sh`，`cg-route` 接入埋点，
+`test-metrics.sh` 转绿。当时记录的原始判断与处置建议见下，作为决策留档：
 
 `test-metrics.sh` 失败根因不是新文件本身，而是它与受保护文件解耦不开：
 
@@ -556,3 +565,50 @@ SUMMARY pass=1 fail=9 → RESULT FAIL
 - `debugdoc/` 不在本仓库内，权威位置仍是 `Y:\RK3562Android\debugdoc`。
 - 提交前暂存区与提交后 `ls-tree HEAD` 均以 `^docs/kb/|^debugdoc/|(^|/)KB(_PLAN)?\.md$` 校验，结果见下节。
 - 未使用 `git clean -x`；无 `push -f`、无历史改写。
+
+## 6. 人工合并明细（2026-12-04 17:20 执行）
+
+### 6.1 合并方式与结果
+
+判据：先看「仓库侧独有行」是不是**本地独有增强**。若独有行只是被替换掉的旧行，该文件就没有本地独有价值，
+可直接取上游（无损）；只有确实带本地增强的才手工插。
+
+| 相对路径 | 方式 | 结果 |
+|---|---|---|
+| `harness/bin/cg-route` | 手工加 `metrics_record` 埋点（4 个分支） | 与上游 **逐字节一致** |
+| `harness/bin/codegraph-smb-mcp` | 取上游（新增 `metricsAppend` + `require("node:os")`） | 一致 |
+| `harness/bin/harness-doctor` | 取上游（脚本清单补两个 metrics 脚本） | 一致 |
+| `harness/bin/sync-root-rules` | 取上游（快照清单补 `.opencode/settings.json`） | 一致 |
+| `docs/USAGE.md` | 取上游（命令索引 3 行） | 一致 |
+| `harness/root-rules/CLAUDE.md` | 取上游（快照，机器生成物） | 一致 |
+| `harness/root-rules/claude-settings.json` | 取上游（快照，新增 PostToolUse 两组 hook） | 一致 |
+| `harness/templates/verify-feature.sh` | 取上游（`verdict` 变量化 + `metrics_record`） | 一致；已核对 `allow_skip` 语义等价：`INCOMPLETE` 且 `allow_skip==1` 才退 0 |
+| `harness/tests/smoke-harness.sh` | 取上游（`cg-route` 用例前置 `HARNESS_METRICS_DISABLE=1`） | 一致 |
+| `harness/lib/common.sh` | **手工只追加 `metrics_record()` 整段**，`canon_path()` 保留本地实现 | 仍与上游差 1 处（`canon_path` 的 cygpath 条件），**属预期** |
+
+`common.sh` 的取舍理由已写进代码注释：上游改成「`/x/` 开头的盘符路径跳过 `cygpath`」是为省一次 SMB 往返，
+但会让 `Y:/...` 与 `/y/...`、`C:/Users/.../Temp` 与 `/tmp` 重新分叉，路由前缀永不匹配——本地实现必须留。
+
+顺带把 `harness/lib/common.sh` 的工作区换行从 CRLF 归一为 LF（HEAD blob 本就是 LF，归一后内容哈希不变；
+`git status` 出现过的 `M` 只是 stat 缓存假阳性）。这样以后与上游 `cmp` 不再被整文件换行噪声污染。
+
+### 6.2 新增第 9 项分叉：`harness/tests/test-metrics.sh`
+
+上游用例直接跑 `cg-route device/rockchip` 并断言 `hit`。但 `cg-route` 的 `HARNESS_ROOT` 取 `bin/../../..`，
+在**框架仓**里它指向仓库上一级、没有 `features/harness.conf`，`device/rockchip` 也不存在 → 必然 `miss`，用例假红。
+本地加显式守卫：只有检测到真实树（`$TREE_ROOT/features/harness.conf` 与 `device/` 同时存在）才断言，
+否则打印 `SKIP  cg-route 自记录（框架仓无源码树）`。装好的树里行为与上游完全一致，强度不降。
+这与仓库既有做法一致（`smoke-harness.sh` 在框架仓也是 `INCOMPLETE` 而非假绿）。
+
+### 6.3 合并后状态
+
+| 项 | 结果 |
+|---|---|
+| 全量比对（99 个映射项） | 新增 **0** / 相同 **90** / 差 **9**（8 项刻意分叉 + `common.sh` 的 `canon_path`） |
+| `test-harness.sh --no-index` | `PASS=80 FAIL=0 SKIP=14` |
+| `test-smb-adapter.sh` | `pass=12 fail=0` |
+| `test-metrics.sh` | `pass=9 fail=0`（1 SKIP） |
+
+**遗留提醒**：`harness/root-rules/claude-settings.json` 与 `opencode-settings.json` 里的 hook 指向
+`features/.harness/bin/harness-metrics-hook`，只有在**装好的树**（`features/.harness/` 布局）里才生效；
+本框架仓不装 hook，拷到别的树使用前需先跑 `bootstrap.sh`。

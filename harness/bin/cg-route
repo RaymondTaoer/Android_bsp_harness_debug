@@ -54,10 +54,13 @@ route_rc=0
 route="$(route_for "$target")" || route_rc=$?
 
 case "$route_rc" in
-  0) : ;;
-  3) echo "error: 目标是源码树根，不属于任何一级根；请指定具体一级目录或子路径" >&2; exit 1 ;;
-  2) echo "error: 路由表缺失 $ROOTS_TSV" >&2; exit 2 ;;
-  *) echo "error: 未登记的路径（不属于任何已登记库）：$target" >&2
+  0) metrics_record route "" hit "" "" "" "$target" ;;
+  3) metrics_record route "" miss "" "" "" "$target"
+     echo "error: 目标是源码树根，不属于任何一级根；请指定具体一级目录或子路径" >&2; exit 1 ;;
+  2) metrics_record route "" miss "" "" "" "$target"
+     echo "error: 路由表缺失 $ROOTS_TSV" >&2; exit 2 ;;
+  *) metrics_record route "" miss "" "" "" "$target"
+     echo "error: 未登记的路径（不属于任何已登记库）：$target" >&2
      echo "       已登记：$(awk -F'\t' '!/^#/ && NF>=5 {printf "%s ", $1}' "$ROOTS_TSV" 2>/dev/null)" >&2
      exit 1 ;;
 esac

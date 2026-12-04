@@ -22,6 +22,7 @@
 
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 
@@ -72,6 +73,28 @@ const rootsTsv =
 
 const isWindows = process.platform === "win32";
 const toolTimeout = toPositiveInt(process.env.CODEGRAPH_MCP_TOOL_TIMEOUT_MS, 240000);
+
+// 轻量度量：只记录事件计数与叶子库路径，不记录 query 内容。写失败不影响查询。
+const metricsDir = process.env.HARNESS_METRICS_DIR ||
+  path.join(treeRoot, "features", ".harness", ".state", "metrics");
+
+function metricsAppend(event, result, note) {
+  try {
+    fs.mkdirSync(metricsDir, { recursive: true });
+    const file = path.join(metricsDir, "events.tsv");
+    if (!fs.existsSync(file)) {
+      fs.writeFileSync(file,
+        "epoch\tiso\thost\tevent\tfeature\tresult\tpass\tfail\tskip\tvalue\tnote\n");
+    }
+    const now = new Date();
+    const safe = String(note || "").replace(/[\t\r\n]+/g, " ").slice(0, 160);
+    fs.appendFileSync(file,
+      `${Math.floor(now.getTime() / 1000)}\t${now.toISOString()}\t${os.hostname()}` +
+      `\t${event}\t\t${result}\t\t\t\t1\t${safe}\n`);
+  } catch {
+    /* metrics must never break queries */
+  }
+}
 
 // ---------------------------------------------------------------- route table
 
@@ -398,8 +421,10 @@ async function handle(message) {
     }
     try {
       const text = await runTool(name, params.arguments || {});
+      metricsAppend("codegraph", "ok", (params.arguments || {}).projectPath || "");
       reply(id, { content: [{ type: "text", text }], isError: false });
     } catch (error) {
+      metricsAppend("codegraph", "error", String(error.message || error));
       reply(id, {
         content: [{ type: "text", text: String(error.message || error) }],
         isError: true,
