@@ -1,0 +1,23 @@
+{
+  "env": {
+    "MCP_TIMEOUT": "180000",
+    "MCP_CONNECT_TIMEOUT_MS": "60000",
+    "MCP_TOOL_TIMEOUT": "300000",
+    "CODEGRAPH_MCP_TOOL_TIMEOUT_MS": "240000",
+    "CODEGRAPH_QUERY_POOL_SIZE": "2",
+    "CODEGRAPH_NO_DAEMON": "1"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/features/.harness/bin/py-run\" \"$CLAUDE_PROJECT_DIR/features/.harness/bin/adb-device-guard\""
+          }
+        ]
+      }
+    ]
+  }
+}

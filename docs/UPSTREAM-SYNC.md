@@ -11,7 +11,7 @@
 
 - **CodeGraph 协调**：`cg-audit`、`cg-sync-changed`、`verify-codegraph-timer`、`cg-route.cmd`、`cg-assert.cmd`、`harness-doctor.cmd`
 - **MCP 工具链**：`codegraph-smb-mcp`（只读适配器）、`codegraph-mcp-guard`、`install-windows-mcp.js` / `.ps1`
-- **独立仓工具**：`repo-git`、`harness-git`、`sync-root-rules`（仅工具，快照不入库）
+- **独立仓工具**：`repo-git`、`harness-git`、`sync-root-rules`（快照于 12-04 补入，见第 3 节）
 - **文档**：`CODEGRAPH-PERIODIC-SYNC.md`、`CODEGRAPH-SMB-CLIENTS.md`、`REPOS.md`、`token-reduction-strategy.md`、`device-guard-hook.md`
 - **测试**：`smoke-harness.sh`、`test-smb-adapter.sh`（后者用 main 已验证的 Windows 兼容版）
 
@@ -38,10 +38,21 @@
 | `bin/kb-init`、`kb/KB.md.template`、`kb/KB_PLAN.md.template`、`docs/KNOWLEDGE-BASE.md` | 有意分叉，保留本地 |
 | `tests/test-harness.sh` | A14 本地重写版保留（118 用例） |
 
-## 3. 按裁决不入库
+## 3. 项目实例快照（2026-12-04 用户裁决改为入库）
 
-`root-rules/` 5 项（树根规则快照）、`systemd/rk3562-codegraph-sync.*` 2 项（写死项目路径）、
-`.smb-tree`、`.installed.tsv`、`.harness-version`、`.state/`、`bin/__pycache__/`；
+原按「只收框架」排除的 7 项，经用户 12-04 裁决改为入库，均原样复制、与上游逐字节一致：
+
+| 路径 | 内容 | 注意 |
+|---|---|---|
+| `harness/root-rules/AGENTS.md` | 树根全局入口快照 | 属实例规则正文 |
+| `harness/root-rules/CLAUDE.md` | 树根规则正文快照 | 属实例规则正文；唯一事实源仍是 `<tree>/CLAUDE.md` |
+| `harness/root-rules/README.md` | 快照机制说明 | 由 `sync-root-rules` 生成/校验 |
+| `harness/root-rules/claude-settings.json` | Claude 客户端 MCP 配置快照 | 仅超时/hook，无凭据 |
+| `harness/root-rules/codex-config.toml` | Codex 客户端 MCP 配置快照 | **含写死的 `Y:/RK3562Android/...` 实例路径**，其他树使用前须改 |
+| `harness/systemd/rk3562-codegraph-sync.service` | 定时同步 unit | 含 `RK3562_ROOT=%h/workspace/RK3562Android` 实例路径 |
+| `harness/systemd/rk3562-codegraph-sync.timer` | 定时同步 timer | Mon–Sat 08..21 每小时 |
+
+仍不入库：`.smb-tree`、`.installed.tsv`、`.harness-version`、`.state/`、`bin/__pycache__/`；
 `docs/kb/`、`debugdoc/` 与 KB 模板始终不入索引。
 
 ## 4. 验证

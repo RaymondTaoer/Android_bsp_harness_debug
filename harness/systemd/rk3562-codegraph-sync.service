@@ -1,0 +1,14 @@
+[Unit]
+Description=RK3562 CodeGraph incremental sync
+
+[Service]
+Type=oneshot
+Environment=RK3562_ROOT=%h/workspace/RK3562Android
+Environment=CG_STATUS_TIMEOUT=30
+Environment=CG_SYNC_MAX_REINDEX=3
+Environment=CG_SYNC_MAX_SECONDS=14400
+ExecStart=/usr/bin/bash -lc 'dow=$$(date +%%u); hour=$$(date +%%H); if [ "$$dow" = "7" ] || [ "$$hour" -lt 8 ] || [ "$$hour" -ge 22 ]; then echo "skip: outside Mon-Sat 08:00-21:59"; exit 0; fi; cd "$${RK3562_ROOT:?RK3562_ROOT is not set}" && exec bash features/.harness/bin/cg-sync-changed'
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h
+TimeoutStopSec=30s
