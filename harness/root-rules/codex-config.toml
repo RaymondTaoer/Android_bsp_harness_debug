@@ -1,0 +1,12 @@
+# This source tree is an SMB view of the Linux server workspace.
+# The server owns CodeGraph indexing; Windows clients must not run a writer.
+#
+# codegraph-mcp-guard 从 workspace 向上找 harness：
+#   - 本树（SMB）→ 自动切到只读适配器 codegraph-smb-mcp；
+#   - Windows 本地盘的非 harness 项目 → 正常 `codegraph serve --mcp`。
+# 它不绑定叶子目录，每次查询仍由 tools/call 传 projectPath。
+[mcp_servers.codegraph]
+command = "node"
+args = ["Y:/RK3562Android/features/.harness/bin/codegraph-mcp-guard"]
+startup_timeout_sec = 30
+tool_timeout_sec = 300

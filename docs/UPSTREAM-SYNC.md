@@ -4,7 +4,7 @@
 - **上游源**：`Y:\RK3562Android\features\.harness`（只读；今天整体独立成仓，3 个提交 `ec78c5a` / `9dfbc9a` / `f2dd82c`）
 - **目标**：本仓库 `main` 与 `Android14_debug` 两分支（用户 12-03 裁决：两分支都更新）
 - **硬约束**：只收框架；`docs/kb/`、`debugdoc/`、KB 模板、评估报告、原理图/客户资料永不入索引
-- **裁决**：项目快照类文件（`root-rules/`、systemd unit）**不入库**，只收工具、测试与通用文档
+- **裁决**：项目快照类文件（`root-rules/`、systemd unit）12-03 先排除，**12-04 用户改为入库**（见第 4 节）
 
 ## 1. main：本次新增框架文件（22 项）
 
@@ -23,7 +23,7 @@
 | `harness/bin/install-windows-mcp.js` | 2026-12-03 15:29 | 10342 | Windows MCP 安装器（node） |
 | `harness/bin/install-windows-mcp.ps1` | 2026-12-03 15:18 | 1693 | 上述安装器的 PowerShell 入口 |
 | `harness/bin/repo-git` | 2026-12-03 16:50 | 1144 | harness / debugdoc 两个独立仓的 git 封装（绕过 Samba dubious ownership） |
-| `harness/bin/sync-root-rules` | 2026-12-03 16:42 | 2263 | 把树根规则/客户端配置快照到 harness 仓（快照本身不入库） |
+| `harness/bin/sync-root-rules` | 2026-12-03 16:42 | 2263 | 把树根规则/客户端配置快照到 harness 仓（快照于 12-04 补入） |
 | `harness/bin/verify-codegraph-timer` | 2026-12-03 14:40 | 7132 | 不触发同步地校验 systemd timer、时区、触发时间与最近日志 |
 | `docs/CODEGRAPH-PERIODIC-SYNC.md` | 2026-12-03 15:03 | 4487 | 服务器定时增量同步与边界 |
 | `docs/CODEGRAPH-SCALING.md` | 2026-12-03 16:39 | 3703 | 分层建库通用策略（main 原缺） |
@@ -81,12 +81,22 @@
 | `bash harness/tests/smoke-harness.sh`（框架仓内） | `RESULT INCOMPLETE`：需要真实安装树与已建库，框架仓无路由表，属预期 |
 | 知识闸门 | 暂存区与已提交树 `docs/kb|debugdoc|KB(_PLAN).md` 均为空 |
 
-## 4. 明确未同步（按裁决 / 按规则）
+## 4. 项目实例快照（2026-12-04 用户裁决改为入库）
 
-- `root-rules/`（5 项）：树根 `CLAUDE.md`/`AGENTS.md` 快照与客户端配置，属项目规则实例，留 `Y:` 树
-- `systemd/rk3562-codegraph-sync.{service,timer}`：写死 `RK3562_ROOT` 的项目部署单元，留 `Y:` 树
-- `.smb-tree`（SMB 标记）、`.installed.tsv`、`.harness-version`、`.state/`、`bin/__pycache__/`
-- `docs/KNOWLEDGE-BASE.md` 上游版未覆盖本地版（见 2.3）
+原按「只收框架」排除的 7 项，经用户 12-04 裁决改为入库，均原样复制、与上游逐字节一致：
+
+| 路径 | 内容 | 注意 |
+|---|---|---|
+| `harness/root-rules/AGENTS.md` | 树根全局入口快照 | 属实例规则正文 |
+| `harness/root-rules/CLAUDE.md` | 树根规则正文快照 | 属实例规则正文；唯一事实源仍是 `<tree>/CLAUDE.md` |
+| `harness/root-rules/README.md` | 快照机制说明 | 由 `sync-root-rules` 生成/校验 |
+| `harness/root-rules/claude-settings.json` | Claude 客户端 MCP 配置快照 | 仅超时/hook，无凭据 |
+| `harness/root-rules/codex-config.toml` | Codex 客户端 MCP 配置快照 | **含写死的 `Y:/RK3562Android/...` 实例路径**，其他树使用前须改 |
+| `harness/systemd/rk3562-codegraph-sync.service` | 定时同步 unit | 含 `RK3562_ROOT=%h/workspace/RK3562Android` 实例路径 |
+| `harness/systemd/rk3562-codegraph-sync.timer` | 定时同步 timer | Mon–Sat 08..21 每小时 |
+
+仍不入库：`.smb-tree`（SMB 标记）、`.installed.tsv`、`.harness-version`、`.state/`、`bin/__pycache__/`；
+`docs/KNOWLEDGE-BASE.md` 上游版未覆盖本地版（见 2.3）。
 
 ## 5. 知识内容闸门
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly RK3562 CodeGraph sync, Mon-Sat 08:00-21:00
+
+[Timer]
+OnCalendar=Mon..Sat 08..21:00:00
+AccuracySec=1min
+RandomizedDelaySec=2min
+Unit=rk3562-codegraph-sync.service
+
+[Install]
+WantedBy=timers.target
