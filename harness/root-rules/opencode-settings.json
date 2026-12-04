@@ -1,0 +1,20 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "bash",
+        "hooks": [
+          "bash features/.harness/bin/py-run features/.harness/bin/adb-device-guard"
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "bash",
+        "hooks": [
+          "bash features/.harness/bin/harness-metrics-hook"
+        ]
+      }
+    ]
+  }
+}

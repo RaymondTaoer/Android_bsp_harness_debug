@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# PostToolUse hook wrapper. Reads stdin once; only invokes Python for commands
+# that could be codegraph / ripgrep / cg-route, keeping the common path cheap.
+# Always exits 0 and never writes stdout (must not pollute tool output).
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+input="$(cat 2>/dev/null || true)"
+[[ -n "$input" ]] || exit 0
+
+case "$input" in
+  *codegraph*|*cg-route*|*ripgrep*|*rg\ *|*'grep -'*|*'grep --'*) ;;
+  *) exit 0 ;;
+esac
+
+printf '%s' "$input" \
+  | bash "$SCRIPT_DIR/py-run" "$SCRIPT_DIR/harness-metrics-hook.py" \
+      >/dev/null 2>&1 || true
+exit 0

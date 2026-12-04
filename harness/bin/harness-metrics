@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# harness-metrics —— 轻量度量：验收 RESULT、cg-route 命中、codegraph/ripgrep 使用
+#
+# 数据只写本地 features/.harness/.state/metrics/events.tsv（不进 git、不进上下文）。
+# 写入由三处自动完成：
+#   - verify-<feature>.sh 结束前记录 RESULT 与 PASS/FAIL/SKIP；
+#   - cg-route 每次解析路径记录 hit/miss；
+#   - PostToolUse hook 记录 CLI codegraph 调用与 rg/grep 调用；SMB 适配器记录 MCP 调用。
+#
+# 用法：
+#   harness-metrics report [--days N | --today | --all]
+#   harness-metrics status
+#   harness-metrics path
+#   harness-metrics prune [--days N]
+#   harness-metrics record-verify <feature> <PASS|FAIL|INCOMPLETE> [pass] [fail] [skip] [note]
+#   harness-metrics record-route <hit|miss> [path]
+#   harness-metrics record-fallback [ripgrep]
+#   harness-metrics record-codegraph [ok|error]
+#
+# 定义（report 输出）：
+#   incomplete%   = INCOMPLETE / verify_total
+#   route hit%    = hit / (hit + miss)
+#   ripgrep share = ripgrep / (ripgrep + codegraph_ok)   ← 回退率的代理指标
+#     （部分 ripgrep 是按规则检索 .xml/.dts 等非代码文件，不一定是回退）
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../lib/common.sh
+source "$SCRIPT_DIR/../lib/common.sh"
+
+metrics_file() {
+  printf '%s\n' "${HARNESS_METRICS_DIR:-$HARNESS_ROOT/features/.harness/.state/metrics}/events.tsv"
+}
+
+usage() {
+  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  exit 0
+}
+
+pct() {
+  awk -v a="${1:-0}" -v b="${2:-0}" 'BEGIN{
+    if (b+0 == 0) { print "n/a"; exit }
+    printf "%.1f%%", a*100/b
+  }'
+}
+
+cmd_report() {
+  local days=28 today=0 all=0
+  while (($# > 0)); do
+    case "$1" in
+      --days) days="${2:-28}"; shift 2 ;;
+      --today) today=1; shift ;;
+      --all) all=1; shift ;;
+      -h|--help) usage ;;
+      *) echo "error: report 未知参数 $1" >&2; exit 2 ;;
+    esac
+  done
+  [[ "$days" =~ ^[0-9]+$ ]] || { echo "error: --days 必须是整数" >&2; exit 2; }
+
+  local f cutoff
+  f="$(metrics_file)"
+  if [[ ! -f "$f" ]]; then
+    echo "no metrics file: $f"
+    echo "（第一次 verify / cg-route / codegraph 调用后自动生成）"
+    exit 3
+  fi
+  if (( all == 1 )); then
+    cutoff=0
+  elif (( today == 1 )); then
+    cutoff="$(date -d "today 00:00" +%s 2>/dev/null || echo 0)"
+  else
+    cutoff=$(( $(date +%s) - days * 86400 ))
+  fi
+
+  local v_total=0 v_pass=0 v_fail=0 v_inc=0
+  local r_hit=0 r_miss=0 cg_ok=0 cg_err=0 rg=0
+  local epoch iso host event feature result pass fail skip value note
+  local day week weeks="" events=0
+  declare -A week_cache=()
+  declare -A W_v=() W_p=() W_f=() W_i=() W_h=() W_m=() W_c=() W_r=()
+
+  # 用非空白分隔符（US, 0x1f）重排，避免 read 把连续 TAB（空字段）折叠。
+  while IFS=$'\x1f' read -r epoch iso host event feature result pass fail skip value note; do
+    [[ -z "$epoch" || "$epoch" == "epoch" ]] && continue
+    [[ "$epoch" =~ ^[0-9]+$ ]] || continue
+    (( epoch >= cutoff )) || continue
+    case "$event" in
+      verify)
+        v_total=$((v_total + 1))
+        case "$result" in
+          PASS) v_pass=$((v_pass + 1)) ;;
+          FAIL) v_fail=$((v_fail + 1)) ;;
+          *)    v_inc=$((v_inc + 1)) ;;
+        esac
+        ;;
+      route)
+        case "$result" in
+          hit)  r_hit=$((r_hit + 1)) ;;
+          miss) r_miss=$((r_miss + 1)) ;;
+        esac
+        ;;
+      codegraph)
+        case "$result" in
+          ok) cg_ok=$((cg_ok + 1)) ;;
+          *)  cg_err=$((cg_err + 1)) ;;
+        esac
+        ;;
+      fallback)
+        [[ "$result" == "ripgrep" ]] && rg=$((rg + 1))
+        ;;
+      *) continue ;;
+    esac
+    events=$((events + 1))
+
+    day="${iso:0:10}"
+    [[ -n "$day" ]] || day="unknown"
+    week="${week_cache[$day]:-}"
+    if [[ -z "$week" ]]; then
+      week="$(date -d "$day" +%G-W%V 2>/dev/null || echo unknown)"
+      week_cache[$day]="$week"
+    fi
+    case " $weeks " in *" $week "*) ;; *) weeks="$weeks $week" ;; esac
+    case "$event" in
+      verify)
+        W_v[$week]=$(( ${W_v[$week]:-0} + 1 ))
+        case "$result" in
+          PASS) W_p[$week]=$(( ${W_p[$week]:-0} + 1 )) ;;
+          FAIL) W_f[$week]=$(( ${W_f[$week]:-0} + 1 )) ;;
+          *)    W_i[$week]=$(( ${W_i[$week]:-0} + 1 )) ;;
+        esac
+        ;;
+      route)
+        if [[ "$result" == "hit" ]]; then W_h[$week]=$(( ${W_h[$week]:-0} + 1 ))
+        else W_m[$week]=$(( ${W_m[$week]:-0} + 1 )); fi
+        ;;
+      codegraph) W_c[$week]=$(( ${W_c[$week]:-0} + 1 )) ;;
+      fallback)  W_r[$week]=$(( ${W_r[$week]:-0} + 1 )) ;;
+    esac
+  done < <(
+    awk -F'\t' -v c="$cutoff" '
+      BEGIN { OFS = sprintf("%c", 31) }
+      NR > 1 && $1 ~ /^[0-9]+$/ && ($1+0) >= c { $1 = $1; print }
+    ' "$f"
+  )
+
+  if (( events == 0 )); then
+    echo "no events in window ($f, cutoff=$cutoff)"
+    exit 3
+  fi
+
+  local route_total=$((r_hit + r_miss))
+  local search_total=$((cg_ok + rg))
+  echo "# harness metrics  file=$f  cutoff=$cutoff  events=$events"
+  echo "Verify : total=$v_total PASS=$v_pass FAIL=$v_fail INCOMPLETE=$v_inc  incomplete=$(pct "$v_inc" "$v_total")"
+  echo "Route  : total=$route_total hit=$r_hit miss=$r_miss  hit_rate=$(pct "$r_hit" "$route_total")"
+  echo "Search : codegraph_ok=$cg_ok codegraph_err=$cg_err ripgrep=$rg  ripgrep_share=$(pct "$rg" "$search_total")"
+  echo "         注：ripgrep_share 是回退率代理；按规则检索 .xml/.dts 等非代码文件也会计入。"
+  echo
+  printf '%-10s %6s %4s %4s %4s %7s %6s %6s %5s %5s %6s\n' \
+    WEEK VERIFY PASS FAIL INC INC% ROUTE HIT% CG RG RG%
+  local w vt vp vf vi rh rm wc wr
+  while IFS= read -r w; do
+    [[ -n "$w" ]] || continue
+    vt=${W_v[$w]:-0}; vp=${W_p[$w]:-0}; vf=${W_f[$w]:-0}; vi=${W_i[$w]:-0}
+    rh=${W_h[$w]:-0}; rm=${W_m[$w]:-0}; wc=${W_c[$w]:-0}; wr=${W_r[$w]:-0}
+    printf '%-10s %6d %4d %4d %4d %7s %6d %6s %5d %5d %6s\n' \
+      "$w" "$vt" "$vp" "$vf" "$vi" "$(pct "$vi" "$vt")" \
+      "$((rh + rm))" "$(pct "$rh" "$((rh + rm))")" "$wc" "$wr" "$(pct "$wr" "$((wc + wr))")"
+  done < <(printf '%s\n' "$weeks" | tr ' ' '\n' | sed '/^$/d' | sort -u)
+}
+
+cmd_prune() {
+  local days=180
+  while (($# > 0)); do
+    case "$1" in
+      --days) days="${2:-180}"; shift 2 ;;
+      -h|--help) usage ;;
+      *) echo "error: prune 未知参数 $1" >&2; exit 2 ;;
+    esac
+  done
+  [[ "$days" =~ ^[0-9]+$ ]] || { echo "error: --days 必须是整数" >&2; exit 2; }
+  local f tmp cutoff
+  f="$(metrics_file)"
+  [[ -f "$f" ]] || { echo "no metrics file: $f"; exit 3; }
+  cutoff=$(( $(date +%s) - days * 86400 ))
+  tmp="$f.tmp.$$"
+  { head -n 1 "$f"; awk -F'\t' -v c="$cutoff" 'NR>1 && $1 ~ /^[0-9]+$/ && ($1+0)>=c' "$f"; } > "$tmp" \
+    && mv -f "$tmp" "$f"
+  echo "pruned: $f (keep >= $days days)"
+}
+
+sub="${1:-}"
+shift || true
+case "$sub" in
+  report)   cmd_report "$@" ;;
+  status)   cmd_report --today "$@" ;;
+  path)     metrics_file ;;
+  prune)    cmd_prune "$@" ;;
+  record-verify)
+    feature="${1:-}"; result="${2:-}"; shift 2 || true
+    [[ -n "$feature" && -n "$result" ]] || { echo "usage: record-verify <feature> <result> [pass] [fail] [skip] [note]" >&2; exit 2; }
+    metrics_record verify "$feature" "$result" "${1:-}" "${2:-}" "${3:-}" "${4:-}"
+    echo "recorded verify $feature $result"
+    ;;
+  record-route)
+    result="${1:-}"; shift || true
+    [[ "$result" == "hit" || "$result" == "miss" ]] || { echo "usage: record-route <hit|miss> [path]" >&2; exit 2; }
+    metrics_record route "" "$result" "" "" "" "${1:-}"
+    echo "recorded route $result"
+    ;;
+  record-fallback)
+    metrics_record fallback "" "${1:-ripgrep}" "" "" "" ""
+    echo "recorded fallback ${1:-ripgrep}"
+    ;;
+  record-codegraph)
+    metrics_record codegraph "" "${1:-ok}" "" "" "" ""
+    echo "recorded codegraph ${1:-ok}"
+    ;;
+  -h|--help|'') usage ;;
+  *) echo "error: 未知子命令 $sub" >&2; usage >&2; exit 2 ;;
+esac
