@@ -1,18 +1,32 @@
 # 上游 harness 同步报告
 
-- **生成时间**：2026-12-11 09:34 (+08:00)
+- **生成时间**：2026-12-12 14:56 (+08:00)
 - **上游源**：`Y:\RK3562Android\features\.harness`（只读）
-- **目标**：本仓库 `main`，起点 HEAD `a97a9a0`
+- **目标**：本仓库 `main`，起点 HEAD `b9e475b`
 - **硬约束**：只收框架；`docs/kb/`、`debugdoc/`、KB 正文、评估报告、原理图/客户资料永不入索引
-- **比对口径**：68 个映射项逐文件 `diff -q` → 新增 0 / 相同 61 / 内容不同 7。
-- **状态**：上游自 2026-12-04 合并后无新增文件；7 项内容不同全部是历次人工裁决保留的**刻意分叉**，本轮未覆盖、仅登记。
+- **比对口径**：68 个映射项逐文件 `diff -q` → 新增 0 / 相同 62 / 内容不同 6。
+- **状态**：2026-12-12 执行人工合并 1 项（`harness/tests/test-harness.sh` 吸收上游第 10–14 节用例），
+  该文件现与上游**逐字节一致**；剩余 6 项为刻意分叉，全部未覆盖、仅登记。
 - 差异片段为 `diff -u 上游 → 仓库` 前 20 行：`-` 为上游侧独有行，`+` 为仓库侧独有行。
 
 ## 1. 新增文件
 
 无。逐项比对未发现「上游有、仓库无」的文件。
 
-## 2. 内容不同（7 项，一律未覆盖）
+## 2. 本次合并（2026-12-12，1 项）
+
+### `harness/tests/test-harness.sh` → 取上游全文
+
+- 合并前差异：上游侧独有 187 行 / 仓库侧独有 1 行（差的只是章节编号）。
+- 判定依据：仓库侧独有行仅 ` 10. sync-skills ...` 这一句编号，**不含任何本地增强**，属无损可比；
+  而缺失的 187 行是实质用例。
+- 吸收内容：第 10 节 log-digest / build-digest、第 11 节 cg-slice、第 12 节 handoff、
+  第 13 节 context-budget / agents-slim，以及 legacy 布局守卫（缺 `install.sh` 时输出 `RESULT INCOMPLETE` 并以退出码 3 结束，避免 100+ 级联报错）。原第 10 节顺延为第 14 节。
+- legacy 守卫对本仓无害：`REPO_DIR` 取 `tests/../..`，本仓根有 `install.sh`，守卫直接放行；
+  装进 `features/.harness` 的真实树里 REPO_DIR 指向 `features/`，守卫会提示改跑 smoke-harness / test-smb-adapter，符合上游设计。
+- 结果：用例数 `PASS 80 → 118`，`FAIL=0`；该文件本轮比对已 **无差异**。
+
+## 3. 内容不同（6 项，刻意分叉，未覆盖）
 
 ### `harness/bin/kb-init`
 
@@ -98,35 +112,6 @@
 +
 ```
 
-### `harness/tests/test-harness.sh`
-
-- 上游 mtime：2026-12-03 16:38
-- 上游侧独有 187 行 / 仓库侧独有 1 行
-- 摘要：**受保护**。上游多 187 行：legacy 布局守卫 + 第 10–13 节用例（log-digest/build-digest、cg-slice、handoff、context-budget/agents-slim）。本地缺这四节，属**待人工合并的实质缺口**；本地独有的 --no-index 下 .codegraph 断言转 SKIP 的修复不能回退。
-
-```diff
---- /y/RK3562Android/features/.harness/tests/test-harness.sh	2026-12-03 16:38:16.245591200 +0800
-+++ /d/workspace/user/android_bsp_harness/harness/tests/test-harness.sh	2026-12-11 09:31:27.511128400 +0800
-@@ -26,16 +26,6 @@
-   esac
- done
- 
--# The current split harness lives under features/.harness. Older test fixtures
--# expect a flat features/install.sh layout; fail fast instead of cascading 100+ errors.
--if [[ ! -f "$REPO_DIR/install.sh" ]]; then
--  echo "RESULT INCOMPLETE: legacy harness fixture requires features/install.sh"
--  echo "This tree uses the split layout; run:"
--  echo "  bash features/.harness/tests/smoke-harness.sh"
--  echo "  bash features/.harness/tests/test-smb-adapter.sh"
--  exit 3
--fi
--
- PASS=0; FAIL=0; SKIP=0
- ok()   { PASS=$((PASS + 1)); printf 'PASS  %s\n' "$1"; }
- bad()  { FAIL=$((FAIL + 1)); printf 'FAIL  %s\n' "$1"; [[ -n "${2:-}" ]] && printf '      %s\n' "$2"; }
-@@ -448,221 +438,7 @@
-```
-
 ### `harness/tests/test-metrics.sh`
 
 - 上游 mtime：2026-12-04 08:58
@@ -208,23 +193,30 @@
  kernel-5.10/drivers/net	kernel-5.10	kernel-5.10/drivers/net/.codegraph	c,cpp,objc	kernel-5.10/drivers/net
 ```
 
-## 3. 未同步项与仓库独有
+## 4. 未同步项与仓库独有
 
 - **按规则不同步**：`.state/`、`.installed.tsv`、`.harness-version`、`.smb-tree`、任何 `.codegraph/`、`bin/__pycache__/`。
-- **仓库有、上游无（保留不删）**：本报告、`harness/examples/codegraph-roots.example.tsv`，以及此前登记过的仓库独有脚本（`cg-build`、`cg-ensure`、`cg-exclude`、`cg-roots`、`bootstrap.sh`、`templates/feature-drift-ignore` 等）。
+- **仓库有、上游无（保留不删）**：本报告、`harness/examples/codegraph-roots.example.tsv`，以及此前登记过的仓库独有脚本
+  （`cg-build`、`cg-ensure`、`cg-exclude`、`cg-roots`、`bootstrap.sh`、`templates/feature-drift-ignore` 等）。
 - **映射例外**：上游 `codegraph-roots.tsv` 对应仓库 `harness/examples/codegraph-roots.rk3562.tsv`（上游是生成物，仓库留样例）。
 
-## 4. 验证
+## 5. 验证（2026-12-12 合并后）
 
-- `bash harness/tests/test-harness.sh --no-index`：见本次提交门禁结果（FAIL=0 才允许提交）。
+| 命令 | 结果 |
+|---|---|
+| `bash harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=118 FAIL=0 SKIP=13` —— **PASS**（合并前 80/0/13） |
+| `bash harness/tests/test-metrics.sh` | `SUMMARY pass=9 fail=0`（1 项 SKIP）—— **PASS** |
+| `bash harness/tests/test-smb-adapter.sh` | `SUMMARY pass=12 fail=0` —— **PASS** |
+| `bash -n harness/tests/test-harness.sh` | 通过 |
 
-## 5. 知识内容闸门
+## 6. 知识内容闸门
 
 - `git add -A` 后暂存区与 `git ls-tree -r HEAD` 均以 `^docs/kb/|^debugdoc/|(^|/)KB(_PLAN)?\.md$` 校验，输出为空。
 - 历史全量 `git log --all --name-only` 扫描：无 `docs/kb/`、`debugdoc/`、`KB.md`、`KB_PLAN.md` 命中。
 - `docs/kb/` 未被删除、未被同步；未用 `git clean -x`；无 `push -f`、无历史改写。
 
-## 6. 历史合并明细
+## 7. 历史
 
-2026-12-04 的人工裁决与逐文件合并明细（10 项吸收上游、8 项保留本地 + test-metrics 守卫）已随该次提交进入 git 历史；
-本报告按定时任务口径只登记当次比对结果。旧版全文可用 `git show a97a9a0:docs/UPSTREAM-SYNC.md` 取回。
+- 2026-12-04：人工裁决 18 项差异，10 项吸收上游、8 项保留本地（明细见 `git show a97a9a0:docs/UPSTREAM-SYNC.md`）。
+- 2026-12-11：定时同步，0 新增、7 项差异登记（提交 b9e475b）。
+- 2026-12-12：吸收 `test-harness.sh` 上游用例，差异收敛到 6 项。
