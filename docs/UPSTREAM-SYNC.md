@@ -1,42 +1,31 @@
 # 上游 harness 同步报告
 
-- **生成时间**：2026-12-12 14:56 (+08:00)
-- **上游源**：`Y:\RK3562Android\features\.harness`（只读）
-- **目标**：本仓库 `main`，起点 HEAD `b9e475b`
+- **生成时间**：2026-12-14 17:19 (+08:00)
+- **上游源**：`Y:\RK3562Android\features\.harness`（只读，本次未写入任何文件）
+- **目标**：本仓库 `main`，起点 HEAD `72ff496`（与 `origin/main` 同步）
 - **硬约束**：只收框架；`docs/kb/`、`debugdoc/`、KB 正文、评估报告、原理图/客户资料永不入索引
 - **比对口径**：68 个映射项逐文件 `diff -q` → 新增 0 / 相同 62 / 内容不同 6。
-- **状态**：2026-12-12 执行人工合并 1 项（`harness/tests/test-harness.sh` 吸收上游第 10–14 节用例），
-  该文件现与上游**逐字节一致**；剩余 6 项为刻意分叉，全部未覆盖、仅登记。
+- **状态**：上游自 **2026-12-04** 起无任何改动（6 项差异的 mtime 全部早于上次同步，内容逐字节未变）。
+  本次为**纯巡检**：无新增文件、无可合并内容；6 项差异全部为刻意分叉，未覆盖、仅登记。
 - 差异片段为 `diff -u 上游 → 仓库` 前 20 行：`-` 为上游侧独有行，`+` 为仓库侧独有行。
 
 ## 1. 新增文件
 
 无。逐项比对未发现「上游有、仓库无」的文件。
 
-## 2. 本次合并（2026-12-12，1 项）
+仓库侧也无「上游已删除」的文件需要处理（`harness/skills/reserved/` 为仓库独有占位，保留）。
 
-### `harness/tests/test-harness.sh` → 取上游全文
-
-- 合并前差异：上游侧独有 187 行 / 仓库侧独有 1 行（差的只是章节编号）。
-- 判定依据：仓库侧独有行仅 ` 10. sync-skills ...` 这一句编号，**不含任何本地增强**，属无损可比；
-  而缺失的 187 行是实质用例。
-- 吸收内容：第 10 节 log-digest / build-digest、第 11 节 cg-slice、第 12 节 handoff、
-  第 13 节 context-budget / agents-slim，以及 legacy 布局守卫（缺 `install.sh` 时输出 `RESULT INCOMPLETE` 并以退出码 3 结束，避免 100+ 级联报错）。原第 10 节顺延为第 14 节。
-- legacy 守卫对本仓无害：`REPO_DIR` 取 `tests/../..`，本仓根有 `install.sh`，守卫直接放行；
-  装进 `features/.harness` 的真实树里 REPO_DIR 指向 `features/`，守卫会提示改跑 smoke-harness / test-smb-adapter，符合上游设计。
-- 结果：用例数 `PASS 80 → 118`，`FAIL=0`；该文件本轮比对已 **无差异**。
-
-## 3. 内容不同（6 项，刻意分叉，未覆盖）
+## 2. 内容不同（6 项，刻意分叉，未覆盖）
 
 ### `harness/bin/kb-init`
 
-- 上游 mtime：2026-11-14 17:12
-- 上游侧独有 0 行 / 仓库侧独有 7 行
-- 摘要：本地多出解决台账 docs/debug/resolved-ledger.tsv 的初始化块（L-b 层），上游无此段；本地新增，不回退。
+- 上游 mtime：2026-11-14 17:12（10580 B） / 仓库 11146 B
+- 上游侧独有 0 行 / 仓库侧独有 8 行
+- 摘要：本地多出解决台账 `docs/debug/resolved-ledger.tsv` 的初始化块（L-b 层），上游无此段；本地新增，不回退。
 
 ```diff
 --- /y/RK3562Android/features/.harness/bin/kb-init	2026-11-14 17:12:14.000000000 +0800
-+++ /d/workspace/user/android_bsp_harness/harness/bin/kb-init	2026-12-11 09:31:27.418404800 +0800
++++ harness/bin/kb-init	2026-12-11 09:31:27.418404800 +0800
 @@ -121,6 +121,14 @@
  EOF
  )"
@@ -56,13 +45,13 @@
 
 ### `harness/lib/common.sh`
 
-- 上游 mtime：2026-12-04 08:52
+- 上游 mtime：2026-12-04 08:52（14481 B） / 仓库 14617 B
 - 上游侧独有 3 行 / 仓库侧独有 5 行
-- 摘要：**受保护**。上游把 canon_path() 改成对 /x/ 开头路径跳过 cygpath；本地保留无条件 cygpath 归一口径（否则 Y:/ 与 /y/、C:/.../Temp 与 /tmp 重新分叉，路由前缀永不匹配）。另本地多一段合并记录注释。
+- 摘要：**受保护**。上游把 `canon_path()` 改成对 `/x/` 开头路径跳过 cygpath；本地保留无条件 cygpath 归一口径（否则 `Y:/` 与 `/y/`、`C:/.../Temp` 与 `/tmp` 重新分叉，路由前缀永不匹配）。另本地多一段合并记录注释。
 
 ```diff
 --- /y/RK3562Android/features/.harness/lib/common.sh	2026-12-04 08:52:43.160604700 +0800
-+++ /d/workspace/user/android_bsp_harness/harness/lib/common.sh	2026-12-11 09:31:27.456233700 +0800
++++ harness/lib/common.sh	2026-12-11 09:31:27.456233700 +0800
 @@ -61,9 +61,7 @@
      *) p="$(norm_path "$PWD")/$p" ;;
    esac
@@ -81,17 +70,19 @@
 +#
 +# 【合并记录 2026-12-04】函数体取自上游同名实现。上游同时对 canon_path() 做了
 +# “/x/ 开头的盘符路径跳过 cygpath”的改动，本地**未采纳**：那会让 /y/... 与 Y:/...、
++# C:/Users/.../Temp 与 /tmp 重新分叉，路由前缀永不匹配。canon_path() 保持本地实现。
+ metrics_record() {
 ```
 
 ### `harness/skills/debugdoc-kb/SKILL.md`
 
-- 上游 mtime：2026-12-02 11:12
-- 上游侧独有 1 行 / 仓库侧独有 19 行
+- 上游 mtime：2026-12-02 11:12（4776 B） / 仓库 6253 B
+- 上游侧独有 1 行 / 仓库侧独有 24 行
 - 摘要：本地保留「问题落盘闸门（三问）」整节与 R6 闸门口径；上游 R6 只写按命名规范落盘。
 
 ```diff
 --- /y/RK3562Android/features/.harness/skills/debugdoc-kb/SKILL.md	2026-12-02 11:12:10.674123700 +0800
-+++ /d/workspace/user/android_bsp_harness/harness/skills/debugdoc-kb/SKILL.md	2026-12-11 09:31:27.480456600 +0800
++++ harness/skills/debugdoc-kb/SKILL.md	2026-12-11 09:31:27.480456600 +0800
 @@ -31,13 +31,35 @@
  | R3 | 先读候选文档 L2 头部摘要 | 不跳过摘要直接读全文 |
  | R4 | md 按节读；PDF 先转 md 再定向抽取 | 禁止 PDF 整本加载；单次 ≤5K tokens |
@@ -110,17 +101,19 @@
 +（单索引 ≤5KB），也会把没有证据支撑的「已解决」写成看似权威的记录。
 +R6 落盘前先过**闸门三问**：
 +
++1. **根因非显而易见？** —— 隔着协议层 / 构建系统 / 时序，一眼看不出（如 ZIP2ZIP
++   剥 APK 签名、density 影响导航栏）。
 ```
 
 ### `harness/tests/test-metrics.sh`
 
-- 上游 mtime：2026-12-04 08:58
+- 上游 mtime：2026-12-04 08:58（2970 B） / 仓库 3513 B
 - 上游侧独有 3 行 / 仓库侧独有 11 行
-- 摘要：本地守卫：仅当存在真实源码树（features/harness.conf 与 device/ 同时存在）才断言 cg-route 自记录，否则 SKIP；上游写法在框架仓内必假红。
+- 摘要：本地守卫：仅当存在真实源码树（`features/harness.conf` 与 `device/` 同时存在）才断言 `cg-route` 自记录，否则 SKIP；上游写法在框架仓内必假红。
 
 ```diff
 --- /y/RK3562Android/features/.harness/tests/test-metrics.sh	2026-12-04 08:58:39.238254100 +0800
-+++ /d/workspace/user/android_bsp_harness/harness/tests/test-metrics.sh	2026-12-11 09:31:27.513638600 +0800
++++ harness/tests/test-metrics.sh	2026-12-11 09:31:27.513638600 +0800
 @@ -47,9 +47,17 @@
  has 'Route  : total=3' && ok "hook 跳过 cg-route（不重复计数）" || bad "hook 重复计数 cg-route" "$OUT"
  
@@ -139,17 +132,19 @@
 +else
 +  echo "SKIP  cg-route 自记录（框架仓无源码树：$TREE_ROOT/features/harness.conf 不存在）"
 +fi
+ 
+ # ---- 4. --today 可运行 ----
 ```
 
 ### `harness/tests/test-smb-adapter.sh`
 
-- 上游 mtime：2026-12-04 08:58
+- 上游 mtime：2026-12-04 08:58（5645 B） / 仓库 6287 B
 - 上游侧独有 4 行 / 仓库侧独有 15 行
-- 摘要：本地 Windows 兼容补丁：cygpath -m 转原生路径并注入假 shim；上游无此段。
+- 摘要：本地 Windows 兼容补丁：`cygpath -m` 转原生路径并注入假 shim；上游无此段。
 
 ```diff
 --- /y/RK3562Android/features/.harness/tests/test-smb-adapter.sh	2026-12-04 08:58:39.190251800 +0800
-+++ /d/workspace/user/android_bsp_harness/harness/tests/test-smb-adapter.sh	2026-12-11 09:31:27.514145500 +0800
++++ harness/tests/test-smb-adapter.sh	2026-12-11 09:31:27.514145500 +0800
 @@ -29,7 +29,12 @@
  command -v node >/dev/null 2>&1 || { echo "SKIP: 本机无 node（无法测 adapter）"; exit 0; }
  
@@ -168,17 +163,19 @@
  exit 0
  EOF
  chmod +x "$T/fakebin/codegraph"
++# Windows 上适配器绕过 PATH，直接用真实 npm shim；这里提供可注入的假 shim。
++cat > "$T/fakebin/fake-shim.js" <<'EOF'
 ```
 
 ### `harness/examples/codegraph-roots.rk3562.tsv`
 
-- 上游 mtime：2026-12-03 15:04
+- 上游 mtime：2026-12-03 15:04（3888 B） / 仓库 4172 B
 - 上游侧独有 3 行 / 仓库侧独有 5 行
 - 摘要：数据行完全一致，仅表头注释不同：本地 5 行写明生成物/最长前缀/MCP 只暴露 explore，上游 3 行简表头。
 
 ```diff
 --- /y/RK3562Android/features/.harness/codegraph-roots.tsv	2026-12-03 15:04:10.638862900 +0800
-+++ /d/workspace/user/android_bsp_harness/harness/examples/codegraph-roots.rk3562.tsv	2026-12-11 09:31:27.447693000 +0800
++++ harness/examples/codegraph-roots.rk3562.tsv	2026-12-11 09:31:27.447693000 +0800
 @@ -1,6 +1,8 @@
 -# 本文件由 cg-roots sync 生成，勿手改（改 features/harness.conf 后重新生成）
 -# 列：dir<TAB>tag<TAB>db_rel<TAB>langs<TAB>db_root
@@ -193,30 +190,33 @@
  kernel-5.10/drivers/net	kernel-5.10	kernel-5.10/drivers/net/.codegraph	c,cpp,objc	kernel-5.10/drivers/net
 ```
 
-## 4. 未同步项与仓库独有
+## 3. 未同步项与仓库独有
 
 - **按规则不同步**：`.state/`、`.installed.tsv`、`.harness-version`、`.smb-tree`、任何 `.codegraph/`、`bin/__pycache__/`。
-- **仓库有、上游无（保留不删）**：本报告、`harness/examples/codegraph-roots.example.tsv`，以及此前登记过的仓库独有脚本
+- **仓库有、上游无（保留不删）**：本报告、`harness/examples/codegraph-roots.example.tsv`、
+  `harness/skills/reserved/`，以及此前登记过的仓库独有脚本
   （`cg-build`、`cg-ensure`、`cg-exclude`、`cg-roots`、`bootstrap.sh`、`templates/feature-drift-ignore` 等）。
 - **映射例外**：上游 `codegraph-roots.tsv` 对应仓库 `harness/examples/codegraph-roots.rk3562.tsv`（上游是生成物，仓库留样例）。
 
-## 5. 验证（2026-12-12 合并后）
+## 4. 验证（2026-12-14 巡检）
 
 | 命令 | 结果 |
 |---|---|
-| `bash harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=118 FAIL=0 SKIP=13` —— **PASS**（合并前 80/0/13） |
-| `bash harness/tests/test-metrics.sh` | `SUMMARY pass=9 fail=0`（1 项 SKIP）—— **PASS** |
-| `bash harness/tests/test-smb-adapter.sh` | `SUMMARY pass=12 fail=0` —— **PASS** |
-| `bash -n harness/tests/test-harness.sh` | 通过 |
+| `bash harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=118 FAIL=0 SKIP=13` —— **PASS**（耗时约 9 分钟） |
 
-## 6. 知识内容闸门
+本次无新增/改动文件，未触发「新增 → 跑回归」的必要条件；仍按流程完整跑了一遍作为巡检，
+结果与 2026-12-12 一致（118 / 0 / 13）。
 
-- `git add -A` 后暂存区与 `git ls-tree -r HEAD` 均以 `^docs/kb/|^debugdoc/|(^|/)KB(_PLAN)?\.md$` 校验，输出为空。
+## 5. 知识内容闸门
+
+- `git add -A` 后暂存区以 `^docs/kb/|^debugdoc/|(^|/)KB(_PLAN)?\.md$` 校验，输出为空。
+- 提交后 `git ls-tree -r HEAD` 同口径复验，输出为空。
 - 历史全量 `git log --all --name-only` 扫描：无 `docs/kb/`、`debugdoc/`、`KB.md`、`KB_PLAN.md` 命中。
 - `docs/kb/` 未被删除、未被同步；未用 `git clean -x`；无 `push -f`、无历史改写。
 
-## 7. 历史
+## 6. 历史
 
 - 2026-12-04：人工裁决 18 项差异，10 项吸收上游、8 项保留本地（明细见 `git show a97a9a0:docs/UPSTREAM-SYNC.md`）。
-- 2026-12-11：定时同步，0 新增、7 项差异登记（提交 b9e475b）。
-- 2026-12-12：吸收 `test-harness.sh` 上游用例，差异收敛到 6 项。
+- 2026-12-11：定时同步，0 新增、7 项差异登记（提交 `b9e475b`）。
+- 2026-12-12：吸收 `test-harness.sh` 上游用例（第 10–14 节 + legacy 守卫），差异收敛到 6 项（提交 `72ff496`）。
+- 2026-12-14：定时巡检，上游自 12-04 起无改动，0 新增、差异维持 6 项，仅刷新本报告。
