@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# harness-session —— 从树根启动 Claude Code，并把当前工作目录作为 --add-dir 注入。
+#
+# Claude Code 的 project settings/skills 只按启动目录加载，不向父目录继承；
+# 从叶子目录直接 `claude` 会丢失树根 hooks（metrics / adb guard）和 skills。
+# 本启动器先 cd 到树根，使 $CLAUDE_PROJECT_DIR 等于树根，再用 --add-dir 暴露叶子目录。
+#
+# 用法：harness-session [--dir <path>] [--isolate] [--dry-run] [claude 参数...]
+# 退出码：透传 claude；2 参数/环境错误。
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../lib/common.sh
+source "$SCRIPT_DIR/../lib/common.sh"
+
+usage() {
+  cat <<'EOF'
+usage: harness-session [--dir <path>] [--isolate] [--dry-run] [claude 参数...]
+
+  --dir <path>  工作目录（默认当前目录）；必须位于本源码树内
+  --isolate     用 --setting-sources project,local 启动：不加载用户级 settings/hooks
+                （避开全局 hook 误报；项目 hooks/skills 与用户级 MCP 仍生效）
+  --dry-run     只打印将执行的 cd 与 claude 命令
+  其余参数原样传给 claude（如 -p、--model、--resume）
+EOF
+}
+
+target="$PWD"; dry=0; isolate=0; pass=()
+while (($# > 0)); do
+  case "$1" in
+    --dir) target="${2:?--dir 需要路径}"; shift 2 ;;
+    --isolate) isolate=1; shift ;;
+    --dry-run) dry=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; pass=("$@"); break ;;
+    *) pass=("$@"); break ;;
+  esac
+done
+
+[[ -d "$target" ]] || { echo "error: 目录不存在：$target" >&2; exit 2; }
+target_abs="$(cd "$target" >/dev/null 2>&1 && pwd -P)" || { echo "error: 无法解析目录：$target" >&2; exit 2; }
+case "$target_abs" in
+  "$HARNESS_ROOT"|"$HARNESS_ROOT"/*) ;;
+  *) echo "error: $target_abs 不在树内 $HARNESS_ROOT" >&2; exit 2 ;;
+esac
+
+note="本会话由 harness-session 启动：cwd=树根 $HARNESS_ROOT；用户工作目录=$target_abs。在该目录执行命令前先 cd；代码检索先跑 features/.harness/bin/cg-route，命中后用 codegraph MCP，未登记/冷区才用 ripgrep。"
+
+cmd=(claude)
+(( isolate == 1 )) && cmd+=(--setting-sources project,local)
+if [[ "$target_abs" != "$HARNESS_ROOT" ]]; then
+  cmd+=(--add-dir "$(to_native "$target_abs")")
+fi
+cmd+=(--append-system-prompt "$note")
+(( ${#pass[@]} )) && cmd+=("${pass[@]}")
+
+if (( dry == 1 )); then
+  printf 'cd %q\n' "$HARNESS_ROOT"
+  printf '%q ' "${cmd[@]}"
+  printf '\n'
+  exit 0
+fi
+
+command -v claude >/dev/null 2>&1 || { echo "error: 找不到 claude 命令" >&2; exit 2; }
+cd "$HARNESS_ROOT" || exit 2
+exec "${cmd[@]}"
