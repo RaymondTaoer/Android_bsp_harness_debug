@@ -21,12 +21,16 @@
 - SMB 项目的 MCP 使用 `features/.harness/bin/codegraph-mcp-guard`：它在 SMB 树内
   自动切到 `codegraph-smb-mcp` 只读适配器，Windows 本地盘项目仍用正常 serve。
   会话尽量开在树根；叶子目录只作为 `projectPath`（settings/MCP 不向上继承）。
+  从叶子目录启动用 `bash features/.harness/bin/harness-session`（cwd=树根 +
+  `--add-dir`），否则根 hooks/skills 不加载。
 - `projectPath` 必须**恰好是** `cg-route` 给出的叶子库根；子目录/嵌套库会被拒绝。
 - 查询应给准确符号或文件名，`maxFiles` 通常 1 到 3。`STALE` 可有限查询，
   但近期改动和关键调用关系必须用源码复核。
 - `MISSING/TIMEOUT/CORRUPT`、真实查询失败或解析失败才整体回退。不得把失败
   写成“符号不存在”。
 - 索引边界体检用 `bash features/.harness/bin/cg-audit`（游离/嵌套库、SMB 写入证据）。
+- `harness.conf` 的 `COLD_PREFIXES`（如 `kernel-5.10/drivers/scsi`、`packages/modules/`）
+  是设计上不建库的冷区；`cg-route` 报未登记属预期，直接用 ripgrep，不算失败。
 
 ## 修改与验证
 
@@ -38,6 +42,8 @@
 - harness、hooks、生成器或根规则修改后运行完整 `harness-doctor`。普通业务源码
   修改只跑与改动相关的静态检查，不默认重扫全库。
 - `INCOMPLETE`、`SKIP`、`TIMEOUT`、`busy/retry` 都不是 PASS。
+- 代码注释遵守 `CLAUDE.md`「代码注释」规则：仅当「写为什么/非显然约束」或「导出 API 契约」
+  时写一行短注释；其余不写，且不复制周边「是什么」注释的风格。所有 agent 必须遵守。
 
 <!-- HARNESS_FEATURE_START -->
 ## 可选 feature 上下文（由 sync-agent-rules 生成，勿手改）

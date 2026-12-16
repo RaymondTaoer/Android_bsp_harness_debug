@@ -3,6 +3,28 @@
 > 入口都在 `features/.harness/bin/`。所有脚本只用 bash + coreutils，Windows
 > 端用 Git Bash 执行；设备命令只在连接设备的 Windows 端运行。
 
+## 会话启动（避免丢 hooks / skills）
+
+Claude Code 的 project settings/skills 只按**启动目录**加载，不向父目录继承。
+从 `device/...` 等叶子目录直接 `claude` 会丢失树根 `.claude/settings.json`
+（metrics / adb guard hooks）和 `codegraph-nav`、`handoff` 等 skills。
+
+用启动器代替直连：
+
+```bash
+bash features/.harness/bin/harness-session          # 以当前目录为工作目录
+bash features/.harness/bin/harness-session --dir device/rockchip/rk3562/rk3562_t
+bash features/.harness/bin/harness-session --isolate   # 不加载用户级 settings/hooks
+bash features/.harness/bin/harness-session --dry-run   # 只看将执行的命令
+```
+
+它先 `cd` 到树根（保证 `CLAUDE_PROJECT_DIR` 正确），再用 `--add-dir` 注入工作目录；
+其余参数原样传给 `claude`。IDE/桌面快捷方式把启动命令指向它即可。
+
+`--isolate` 会加 `--setting-sources project,local`：跳过用户级 settings/hooks（例如
+其他项目的全局 guard），项目 hooks/skills 与用户级 MCP 仍生效；代价是用户级
+permissions/env 也不加载。
+
 ## 退出码与输出约定
 
 | 码 | 含义 |
@@ -27,7 +49,7 @@
 | `cg-assert exists <root> <sym>` | 符号是否存在（带 SMB 超时） |
 | `cg-assert impact <root> <sym> [repos.tsv]` | 影响面是否越界（带 SMB 超时） |
 | `cg-assert env [--probe] [--only <root>]` | 全库存在性/新鲜度；`--only` 只查一个库 |
-| `cg-audit [--deep] [--strict] [--writer-window N]` | 游离/嵌套索引、Windows 在 SMB 上写索引的证据、体量、langs |
+| `cg-audit [--fast|--deep] [--strict] [--writer-window N]` | 游离/嵌套索引、Windows 在 SMB 上写索引的证据、体量、langs；`--fast` 跳过逐库树扫描（SMB/客户端用） |
 | `cg-bench [root...]` | 单库体量 + query 延迟验收（默认 512/1024MB、8s） |
 | `cg-slice <file>#<symbol>` / `file:line` | 只读符号/行区间，避免整文件 Read |
 | `codegraph-smb-mcp` | SMB 只读 MCP 适配器（不要手动跑，由 guard 调用） |
@@ -74,7 +96,7 @@ MCP 默认只有 `codegraph_explore`；`callers/callees/impact/node/files/status
 
 | 命令 | 用途 |
 |---|---|
-| `harness-doctor [--quick|--strict]` | 双主机体检；完整模式含 cg-audit |
+| `harness-doctor [--quick|--full|--strict]` | 双主机体检；SMB 树默认 `--quick`，`--full` 强制完整模式（含 cg-audit） |
 | `context-budget [--max-lines 120]` | 常驻 token 估算 + 根规则反模式 |
 | `sync-agent-rules [--dry-run]` | 生成/清理根与叶子 `AGENTS.md`/`CLAUDE.md` |
 | `sync-skills [--dry-run]` | 把 `skills/` 分发到 `.claude/skills`、`.opencode/skills` |

@@ -8,7 +8,8 @@
 # 本脚本只读：不建库、不 sync、不删文件。
 #
 # 用法：
-#   cg-audit                常规检查（快）
+#   cg-audit                常规检查（含逐库 .codegraph 扫描）
+#   cg-audit --fast         跳过逐库树扫描（SMB/客户端用，秒级）
 #   cg-audit --deep         扫描整棵树里的 .codegraph（服务器本地用）
 #   cg-audit --strict       WARN 也返回 1
 #   cg-audit --skip-adapter 不做适配器 tools/list 冒烟
@@ -20,10 +21,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=../lib/common.sh
 source "$SCRIPT_DIR/../lib/common.sh"
 
-deep=0; strict=0; skip_adapter=0; writer_window=900
+deep=0; fast=0; strict=0; skip_adapter=0; writer_window=900
 while (($# > 0)); do
   case "$1" in
     --deep) deep=1; shift ;;
+    --fast) fast=1; shift ;;
     --strict) strict=1; shift ;;
     --skip-adapter) skip_adapter=1; shift ;;
     --writer-window) writer_window="${2:-900}"; shift 2 ;;
@@ -31,6 +33,7 @@ while (($# > 0)); do
     *) echo "error: 未知参数 $1" >&2; exit 2 ;;
   esac
 done
+(( fast == 1 && deep == 1 )) && { echo "error: --fast 与 --deep 互斥" >&2; exit 2; }
 [[ "$writer_window" =~ ^[0-9]+$ ]] || { echo "error: --writer-window 必须是秒数" >&2; exit 2; }
 
 CONF="${HARNESS_CONF:-$HARNESS_ROOT/features/harness.conf}"
@@ -115,12 +118,13 @@ done
 (( missing + oversize + soft + oversize_exempt == 0 )) && ok "注册库存在且体量达标"
 
 # ---- 2. 游离 / 嵌套 .codegraph ----
-# 默认：每个注册库内部 + 树根 3 层；--deep：整树 8 层。
-declare -a scan_dirs=("$HARNESS_ROOT")
-for r in "${leaves[@]}"; do scan_dirs+=("$HARNESS_ROOT/$r"); done
-
+# 默认：每个注册库内部 + 树根 3 层；--deep：整树 8 层；--fast：跳过树扫描。
 declare -a cgdirs=()
-if (( deep == 1 )); then
+stray=0; nested=0
+if (( fast == 1 )); then
+  for r in "${leaves[@]}"; do cgdirs+=("$HARNESS_ROOT/$r/.codegraph"); done
+  info "快速模式：跳过游离/嵌套 .codegraph 树扫描（完整扫描：服务器本地跑 cg-audit --deep）"
+elif (( deep == 1 )); then
   mapfile -t cgdirs < <(
     timeout 180 find "$HARNESS_ROOT" -maxdepth 8 -type d -name .codegraph \
       -not -path "$HARNESS_ROOT/out/*" \
@@ -151,7 +155,7 @@ else
   )
 fi
 
-stray=0; nested=0
+if (( fast == 0 )); then
 for cg in "${cgdirs[@]}"; do
   [[ -d "$cg" ]] || continue
   parent="$(rel_of "$(dirname "$cg")")"
@@ -175,6 +179,7 @@ for cg in "${cgdirs[@]}"; do
   fi
 done
 (( stray + nested == 0 )) && ok "未发现游离/嵌套 .codegraph"
+fi
 
 # ---- 3. Windows 在 SMB 上写索引的证据 ----
 # 事件序列：Listening -> File watcher active -> (error) -> Shutting down。

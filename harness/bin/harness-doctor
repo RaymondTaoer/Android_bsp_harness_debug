@@ -8,8 +8,9 @@
 # （2026-11-23 实测：.claude/settings.json 写死 Y:/ 导致服务器上每条 Bash 被拦）。
 #
 # 用法：
-#   bash features/.harness/bin/harness-doctor          # 人读体检
+#   bash features/.harness/bin/harness-doctor          # 人读体检（SMB 树默认 --quick）
 #   bash features/.harness/bin/harness-doctor --quick  # 跳过全库扫描（普通源码修改）
+#   bash features/.harness/bin/harness-doctor --full   # 强制完整模式（SMB 上建议 timeout 600 + 后台）
 #   bash features/.harness/bin/harness-doctor --strict # 有 WARN 也返回非 0
 #
 # 退出码：0 无 FAIL；1 有 FAIL；2 环境错误
@@ -29,11 +30,12 @@ for c in python3 python; do
   fi
 done
 
-strict=0; quick=0
+strict=0; quick=0; full=0
 while (($# > 0)); do
   case "$1" in
     --strict) strict=1; shift ;;
     --quick) quick=1; shift ;;
+    --full) full=1; quick=0; shift ;;
     -h|--help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "error: 未知参数 $1" >&2; exit 2 ;;
   esac
@@ -50,6 +52,18 @@ echo " harness-doctor"
 echo " 树根 : $HARNESS_ROOT"
 echo " 主机 : $(uname -s 2>/dev/null || echo unknown) / $(uname -m 2>/dev/null || echo '?')"
 echo "============================================================"
+
+# SMB 上完整模式会扫库/git，实测 >120s，常被外层 timeout 杀掉；默认降级为 quick。
+smb_tree=0
+if [[ -f "$HARNESS_ROOT/features/.harness/.smb-tree" ]] || source_is_network_fs "$HARNESS_ROOT"; then
+  smb_tree=1
+fi
+if (( full == 0 && quick == 0 && smb_tree == 1 )); then
+  quick=1
+  echo "[harness-doctor] SMB 树：默认 --quick（完整模式在 SMB 上可能 >120s）"
+  echo "[harness-doctor] 完整模式：timeout 600 bash features/.harness/bin/harness-doctor --full  # 建议后台"
+  echo "============================================================"
+fi
 
 # ---- 1. 工具链 ----
 for t in bash git; do
@@ -178,7 +192,12 @@ fi
 # ---- 3b. 索引边界（游离/嵌套库、SMB 写入证据、体量、langs）----
 if (( quick == 0 )) && [[ -f "$HARNESS_ROOT/features/.harness/bin/cg-audit" ]]; then
   echo "---- CodeGraph 索引边界（cg-audit）----"
-  audit_out="$(timeout 300 bash "$HARNESS_ROOT/features/.harness/bin/cg-audit" 2>&1)"
+  if (( smb_tree == 1 )); then
+    echo "       SMB 树：使用 cg-audit --fast（跳过游离/嵌套全树扫描；完整扫描请在服务器跑 cg-audit --deep）"
+    audit_out="$(timeout 300 bash "$HARNESS_ROOT/features/.harness/bin/cg-audit" --fast 2>&1)"
+  else
+    audit_out="$(timeout 300 bash "$HARNESS_ROOT/features/.harness/bin/cg-audit" 2>&1)"
+  fi
   audit_rc=$?
   printf '%s\n' "$audit_out" | grep -E '^\[(FAIL|WARN)\]|^RESULT|^SUMMARY' || true
   case "$audit_rc" in
@@ -281,7 +300,7 @@ PY
 fi
 
 # ---- 5. 生成器与索引位置 ----
-for s in sync-agent-rules cg-route cg-build-server cg-sync-changed codegraph-smb-mcp codegraph-mcp-guard cg-audit verify-codegraph-timer repo-git sync-root-rules harness-metrics harness-metrics-hook; do
+for s in harness-session sync-agent-rules cg-route cg-build-server cg-sync-changed codegraph-smb-mcp codegraph-mcp-guard cg-audit verify-codegraph-timer repo-git sync-root-rules harness-metrics harness-metrics-hook; do
   [[ -f "$HARNESS_ROOT/features/.harness/bin/$s" ]] && ok "存在 features/.harness/bin/$s" || fail "缺少 features/.harness/bin/$s"
 done
 [[ -f "$HARNESS_ROOT/CLAUDE.md" ]] && ok "根约束 CLAUDE.md 存在" || fail "缺少根 CLAUDE.md"

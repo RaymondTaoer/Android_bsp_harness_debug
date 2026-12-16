@@ -16,7 +16,7 @@
 # 脚本**不替人写结论**；HUMAN 段留 TODO 时 handoff check 判 INCOMPLETE。
 #
 # 用法：
-#   handoff init <feature>
+#   handoff init <feature>              # features/<feature> 不存在时自动创建最小目录
 #   handoff new <feature> --note "..." --blocker "..." --next "..."
 #     可选实验设计：--hypothesis "..." --variable "..." --falsifier "..." --refute-n N --budget N
 #   handoff capture <feature>          只刷新 AUTO 段，不动 HUMAN 段
@@ -42,7 +42,8 @@ usage() {
   cat <<'EOF'
 usage: handoff <init|new|capture|show|check|list> [feature] [options]
 
-  init     建第一份 current.md（五段+实验设计骨架，HUMAN 段留 TODO）
+  init     建第一份 current.md（五段+实验设计骨架，HUMAN 段留 TODO）；
+           features/<name> 不存在时自动创建最小目录（完整 feature 上下文另跑 prepare-feature）
   new      把 current.md 归档成 handoff-NNN.md，再建新一份；自动 capture
            --note "..."          本轮做了什么
            --blocker "..."       当前阻塞（没有就写「无」）
@@ -103,7 +104,16 @@ resolve_feature() {
   local f="${farg:-}"
   [[ -z "$f" ]] && f="$(feature_from_env_or_file)"
   valid_feature_name "$f" || { echo "error: 非法 feature 名 '$f'" >&2; return 2; }
-  [[ -d "$HARNESS_ROOT/features/$f" ]] || { echo "error: 不存在 features/$f" >&2; return 2; }
+  if [[ ! -d "$HARNESS_ROOT/features/$f" ]]; then
+    if [[ "${sub:-}" == init ]]; then
+      mkdir -p "$HARNESS_ROOT/features/$f" 2>/dev/null \
+        || { echo "error: 无法创建 features/$f" >&2; return 2; }
+      echo "note: features/$f 不存在，已创建最小目录（handoff 专用）；完整 feature 上下文请跑 prepare-feature" >&2
+    else
+      echo "error: 不存在 features/$f（首次用 handoff init 可自动创建）" >&2
+      return 2
+    fi
+  fi
   printf '%s\n' "$f"
 }
 

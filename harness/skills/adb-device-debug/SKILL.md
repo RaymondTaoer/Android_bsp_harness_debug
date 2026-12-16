@@ -99,14 +99,14 @@ MSYS_NO_PATHCONV=1 adb -s "$S" shell '
 **拦截的命令类**：
 1. 访问 `/proc/iep`（红线#1，panic）；
 2. 对 `/proc`、`/sys`、`/dev` 递归 `grep -r` / `find`（红线#2，挂死/命中 iep）；
-3. 连续 `adb logcat` 无 `-d` 且无 `timeout`、`adb wait-for-*` 无 `timeout`（红线#3，卡死 agent）；
+3. 连续 `adb logcat` 无 `-d` 且无 `timeout`、`adb wait-for-*` 无 `timeout`（红线#3，卡死 agent）。正确写法：`timeout 30 adb -s <serial> logcat -d -t 200`、`timeout 30 adb -s <serial> wait-for-device`；
 4. 直接 `pm disable/uninstall` 系统硬依赖包（`com.android.sdksandbox` / `systemui` / `launcher3` / `settings` / `android`）—— 防 brick（2026-10-31 实测 brick 教训）。
 5. **本机无 adb 时的任何真实 adb 调用**（2026-11-23）：服务器不连设备，直接提示切到 Windows 端，避免反复 `command not found` 重试。
 6. **宿主脚本改写 `system/sepolicy`**（2026-11-26）：`sed -i` / `cp` / `mv` / `tee` / 重定向等写操作；读取/检索放行。
 7. **无授权刷机/清数据**（2026-11-26）：`adb sideload`、`fastboot flash|erase|format`、`rm -rf /data|/system|/vendor|/`。
 8. **网络盘 git 写操作**（2026-11-26）：cwd 或 `git -C` 目标在 SMB/UNC（Windows 的 `Y:\`）时，拦截 `commit/push/tag/merge/rebase/reset/checkout/switch/stash/clean/worktree/...`；提交只在本地盘副本上做。
 
-**接入方式**（Claude Code / OpenCode，已在仓库根 `.claude/settings.json`、`.opencode/settings.json` 注册）：
+**接入方式**（Claude Code / OpenCode，已在仓库根 `.claude/settings.json`、`.opencode/settings.json` 注册）。这些 hook 只按启动目录加载：从叶子目录启动请用 `features/.harness/bin/harness-session`，否则护栏不会生效；需要跳过用户级 settings/hooks 时加 `--isolate`。
 ```json
 { "hooks": { "PreToolUse": [ { "matcher": "Bash",
     "hooks": [ { "type": "command",

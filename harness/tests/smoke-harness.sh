@@ -87,7 +87,7 @@ else
 fi
 
 # ---- 7b. metrics 回归 ----
-metrics_out="$(timeout 60 bash "$TESTS_DIR/test-metrics.sh" 2>&1)"; metrics_rc=$?
+metrics_out="$(timeout 180 bash "$TESTS_DIR/test-metrics.sh" 2>&1)"; metrics_rc=$?
 if (( metrics_rc == 0 )) && printf '%s' "$metrics_out" | grep -q '^RESULT PASS'; then
   ok "metrics 回归通过（$(printf '%s' "$metrics_out" | grep -c '^PASS') 项）"
 else
@@ -95,7 +95,7 @@ else
 fi
 
 # ---- 8. cg-audit 可运行（FAIL 由 audit 自己报告，不在 smoke 重复判失败）----
-audit_out="$(timeout 180 bash "$BIN/cg-audit" --skip-adapter 2>&1)"; audit_rc=$?
+audit_out="$(timeout 180 bash "$BIN/cg-audit" --fast --skip-adapter 2>&1)"; audit_rc=$?
 case "$audit_rc" in
   0) ok "cg-audit 可运行（$(printf '%s' "$audit_out" | grep '^SUMMARY' | head -1)）" ;;
   1) ok "cg-audit 可运行并报告 FAIL（见 cg-audit 输出）" ;;

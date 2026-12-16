@@ -29,12 +29,15 @@ ADAPTER="$REPO_DIR/bin/codegraph-smb-mcp"
 command -v node >/dev/null 2>&1 || { echo "SKIP: 本机无 node（无法测 adapter）"; exit 0; }
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/smb-adapter.XXXXXX")" || exit 1
-# Git Bash 的 /tmp/... 在 JSON 参数里原样传给 Windows node，会被 path.resolve
-# 解释成 C:/tmp/... 而误判为树外路径。有 cygpath 时转成 Windows 原生盘符形式，
-# 同时保留 POSIX 形式供 PATH/rm 使用。
-T_UNIX="$T"
-command -v cygpath >/dev/null 2>&1 && T="$(cygpath -m "$T")"
-cleanup() { (( KEEP == 1 )) && echo "保留临时目录：$T" || rm -rf "$T_UNIX"; }
+# Git Bash: node 是原生 Windows 程序，--root 会被 MSYS 转换而 JSON 里的 projectPath 不会，
+# 导致两者解析到不同根。统一用 Windows 路径传参/读写，PATH 仍用 POSIX 形式。
+if command -v cygpath >/dev/null 2>&1; then
+  TP="$(cygpath -u "$T")"
+  T="$(cygpath -m "$T")"
+else
+  TP="$T"
+fi
+cleanup() { (( KEEP == 1 )) && echo "保留临时目录：$T" || rm -rf "$T"; }
 trap cleanup EXIT
 
 PASS=0; FAIL=0
@@ -59,11 +62,14 @@ esac
 exit 0
 EOF
 chmod +x "$T/fakebin/codegraph"
-# Windows 上适配器绕过 PATH，直接用真实 npm shim；这里提供可注入的假 shim。
-cat > "$T/fakebin/fake-shim.js" <<'EOF'
+
+# Windows 上适配器固定走 npm shim（不查 PATH），需要 Node 版假 CLI。
+cat > "$T/fakebin/codegraph-shim.js" <<'EOF'
 const a = process.argv.slice(2);
-console.log('FAKE explore -p ' + a.slice(2).join(' '));
-if (a.includes('BIG')) process.stdout.write('x'.repeat(200000));
+const i = a.indexOf("-p");
+const project = i >= 0 ? a[i + 1] : "";
+console.log("FAKE explore -p " + project + " " + a.join(" "));
+if (a.includes("BIG")) process.stdout.write("x".repeat(200000));
 EOF
 
 call() { # call <tool> <json-args> [roots-tsv]
@@ -71,12 +77,12 @@ call() { # call <tool> <json-args> [roots-tsv]
   printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' \
     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$args}}" \
-    | PATH="$T_UNIX/fakebin:$PATH" HARNESS_ROOTS_TSV="$tsv" \
-      CODEGRAPH_CLI_SHIM="$T/fakebin/fake-shim.js" \
+    | PATH="$TP/fakebin:$PATH" CODEGRAPH_CLI_SHIM="$T/fakebin/codegraph-shim.js" HARNESS_ROOTS_TSV="$tsv" \
+      HARNESS_METRICS_DIR="$T/metrics" \
       timeout 15 node "$ADAPTER" --root "$T" 2>/dev/null
 }
 
-has() { printf '%s' "$OUT" | grep -qF -- "$1"; }
+has() { printf '%s' "$OUT" | tr '\\' '/' | tr -s '/' | grep -qF -- "$1"; }
 
 # ---- 1. tools/list ----
 OUT="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
@@ -87,7 +93,7 @@ has '"codegraph_callers"' && bad "tools/list 不应暴露 codegraph_callers" || 
 
 # ---- 2. 注册库根可查 ----
 OUT="$(call codegraph_explore "{\"projectPath\":\"$T/alpha\",\"query\":\"foo\"}")"
-has 'FAKE explore -p' && has 'alpha --max-files' && ok "注册库根被接受" || bad "注册库根被拒绝" "$OUT"
+has 'FAKE explore -p' && has "$T/alpha" && ok "注册库根被接受" || bad "注册库根被拒绝" "$OUT"
 has '"isError":false' && ok "注册库查询 isError=false" || bad "注册库查询 isError 非 false" "$OUT"
 has '--max-files 2' && ok "默认 maxFiles=2" || bad "默认 maxFiles 未生效" "$OUT"
 

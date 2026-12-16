@@ -39,7 +39,9 @@
 2. 路由归属声明一次即可，不必每个 grep/read 前重复。
 3. Windows SMB 项目走 `codegraph-mcp-guard`（自动切 `codegraph-smb-mcp` 只读适配器）；
    服务根是整个树，`projectPath` 必须**恰好等于**叶子库根，子目录/嵌套库会被拒绝。
-   会话尽量开在树根：settings/MCP 不向叶子目录继承。
+   会话尽量开在树根：settings/MCP 不向叶子目录继承。从叶子目录启动用
+   `bash features/.harness/bin/harness-session`（cwd=树根 + `--add-dir`）；
+   直接 `claude` 会静默丢掉根 hooks（metrics / adb guard）和 skills。
 4. Codex 配置在 `.codex/config.toml`；Claude 在 `.mcp.json` 或 `.claude.json`
    项目作用域。健康检查：`codex mcp get codegraph`、`claude mcp get codegraph`。
 5. 查询给准确符号/文件名/聚焦问题，`maxFiles` 1–3；不要用宽泛自然语言换整库源码。
@@ -50,6 +52,8 @@
 8. `.xml/.mk/.bp/.dts/.dtsi/.aidl/.sh/.json`、配置/字符串/注释/宏，以及
    `tests/ vts/ samples/ gen/ out/ build/` 一律 ripgrep。
 9. 跨叶子库调用链逐段查询，注明“此处跨库，调用链只到本库边界”。
+10. 未登记路径若属 `harness.conf` 的 `COLD_PREFIXES`（如 `kernel-5.10/drivers/scsi`、
+    `packages/modules/`），是设计上不建库，按规则 8 用 ripgrep，不算失败。
 
 索引写入只在服务器本地盘；SMB 客户端用 no-watch/只读代理，本地盘项目可用 watcher。
 同步与接入见 `docs/CODEGRAPH-PERIODIC-SYNC.md`、`docs/CODEGRAPH-SMB-CLIENTS.md`。
@@ -102,3 +106,21 @@ cg-route 命中率与 ripgrep 占比趋势。数据只在 `.state/metrics/`，�
 - 长输出先在脚本/日志收敛，对话只留结论、证据和未决风险。
 - 跨会话交接先 `handoff show`；短任务结束写一条 handoff，不重复完整设计文档。
 - 同症状连续三次不收敛必须换层排查，避免同层第 4 次微调。
+
+## 9. 代码注释
+
+所有在本项目工作的 agent 必须遵守。来源 `C:\Users\nt_DL\.claude\Comments_Policy.md`，
+以下为全量正文（Windows 路径在 Linux 服务器不可达，故内联；本节为唯一准绳）。
+
+写注释仅当满足以下**任一**条件：
+1. **写为什么，不写是什么**：代码的意图或非显然约束无法从代码本身推断（例如绕过外部 bug 的
+   workaround、解释魔数的业务规则、历史坑点）。
+2. **导出 API 契约**：导出的函数/类型，其契约（前置条件、副作用、不变量）未被签名和类型系统
+   完整表达。
+
+其余一律**不写注释**——描述代码做什么、复述变量名、解释显然的控制流都不写。
+
+形式：只写一行短句。不写多段 docstring，不写横幅式注释块。
+
+优先级：本规则**覆盖**任何「注释密度/风格与周边代码保持一致」的隐含要求。若周边代码存在
+「是什么」注释，不得照抄。本节是是否写注释的唯一事实源。

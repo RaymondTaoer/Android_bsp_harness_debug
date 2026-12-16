@@ -39,7 +39,7 @@ epoch  iso  host  event  feature  result  pass  fail  skip  value  note
 | 指标 | 公式 | 用途 |
 |---|---|---|
 | `incomplete%` | INCOMPLETE / verify_total | 验收环境缺口是否在收敛 |
-| `route hit%` | hit / (hit + miss) | 路径能否落到已登记叶子库 |
+| `route hit%` | hit / (hit + miss) | 路径能否落到已登记叶子库；**miss 是覆盖指标，不是工具故障**，冷区（`harness.conf` 的 `COLD_PREFIXES`）miss 属预期 |
 | `ripgrep share` | ripgrep / (ripgrep + codegraph_ok) | 回退率**代理**：代码检索中 ripgrep 的占比 |
 
 `ripgrep share` 不是严格的“失败后回退率”：按规则检索 `.xml/.dts/.mk` 等非代码
@@ -95,8 +95,10 @@ metrics_record verify "$FEATURE" "$verdict" "$pass" "$fail" "$skip" \
 ## 限制与维护
 
 - 数据只在本机 `.state`，跨机器不合并；Windows 与服务器各自统计。
-- PostToolUse hook 依赖 workspace 加载根 `.claude/settings.json`；在叶子目录启动
-  的会话可能不触发（与 MCP 配置同样的作用域限制）。关键趋势以服务器侧为准。
+- PostToolUse hook 依赖启动目录加载根 `.claude/settings.json`；**从叶子目录直接
+  `claude` 不会触发**（2026-11-30~12-14 实测 61 条可捕获命令记录 0 条）。用
+  `bash features/.harness/bin/harness-session` 启动（cwd=树根 + `--add-dir`），
+  hooks 与 skills 才会加载。关键趋势以服务器侧为准。
 - `rg`/`grep` 分类是启发式；不记录命令全文，只记事件。
 - 保留期默认不清理；需要时：
   ```bash

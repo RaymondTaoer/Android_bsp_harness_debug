@@ -12,7 +12,7 @@
 #   cg-route --quiet <path>    机器可读：dir<TAB>tag<TAB>db_root
 #   cg-route --list            列出路由表
 #
-# 退出码：0 命中；1 不属于任何已登记一级根；2 路由表缺失
+# 退出码：0 命中；1 未登记（含故意不建库的冷区，不是工具故障）；2 路由表缺失
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -50,6 +50,18 @@ esac
 target="${1:-}"
 if [[ -z "$target" ]]; then usage >&2; exit 1; fi
 
+# 冷区是配置里的显式决定，不是路由失败；只在 miss 时读 conf，避免热路径开销。
+cold_prefix_for() {
+  local t="$1" p conf="${HARNESS_CONF:-$HARNESS_ROOT/features/harness.conf}"
+  [[ -f "$conf" ]] || return 1
+  # shellcheck disable=SC1090
+  source "$conf" 2>/dev/null || return 1
+  for p in "${COLD_PREFIXES[@]+"${COLD_PREFIXES[@]}"}"; do
+    [[ -n "$p" && "$t" == "$p"* ]] && { printf '%s\n' "$p"; return 0; }
+  done
+  return 1
+}
+
 route_rc=0
 route="$(route_for "$target")" || route_rc=$?
 
@@ -61,6 +73,11 @@ case "$route_rc" in
      echo "error: 路由表缺失 $ROOTS_TSV" >&2; exit 2 ;;
   *) metrics_record route "" miss "" "" "" "$target"
      echo "error: 未登记的路径（不属于任何已登记库）：$target" >&2
+     if cold="$(cold_prefix_for "$target")"; then
+       echo "       $target 属冷区（前缀 $cold），设计上不建库：按规则 8 用 ripgrep；这不是 harness 故障。" >&2
+     else
+       echo "       未登记路径按规则 8 用 ripgrep；确需建库用 cg-roots add <dir>。" >&2
+     fi
      echo "       已登记：$(awk -F'\t' '!/^#/ && NF>=5 {printf "%s ", $1}' "$ROOTS_TSV" 2>/dev/null)" >&2
      exit 1 ;;
 esac

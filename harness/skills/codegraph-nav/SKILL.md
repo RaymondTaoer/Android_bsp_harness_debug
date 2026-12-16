@@ -150,7 +150,10 @@ bash features/.harness/bin/cg-slice --file frameworks/base/Foo.java --map
 5. 库状态 `stale` / `missing`，或 `cg-assert langs` 返回 3（库缺失或 `database disk image is malformed`）；
 6. `cg-bench` 判 `TIMEOUT` / `OVERSIZE` / `SLOW`，或 MCP 返回 busy/retry 提示；
 7. SMB 适配器报 `projectPath must be the leaf-library root`：说明传了子目录/嵌套库，
-   改用报错里给出的根；报 `route table missing` 时先让服务器跑 `cg-roots sync`。
+   改用报错里给出的根；报 `route table missing` 时先让服务器跑 `cg-roots sync`；
+8. `cg-route` 报未登记且提示属冷区（`harness.conf` 的 `COLD_PREFIXES`，如
+   `kernel-5.10/drivers/scsi`、`packages/modules/`）：设计上不建库，直接用 ripgrep，
+   这不是 harness 故障。
 
 回退时明确说一句：「codegraph 解析失败/未同步，切换 ripgrep 检索」。
 

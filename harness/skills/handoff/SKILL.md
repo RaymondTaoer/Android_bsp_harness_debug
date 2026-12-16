@@ -51,7 +51,12 @@ bash features/.harness/bin/handoff capture <feature>
 bash features/.harness/bin/handoff check <feature>
 ```
 
-首次使用先 `handoff init <feature>`；`handoff list` 看哪些 feature 有接力卡。
+首次使用先 `handoff init <feature>`；`features/<feature>` 不存在时会自动创建最小目录
+（完整 feature 上下文另跑 `prepare-feature`）。`handoff list` 看哪些 feature 有接力卡。
+
+> 不要把 handoff 命令接在 `| tail` / `| head` 后面：管道会把非 0 退出码变成 0，
+> 失败会被当成成功（2026-11/12 实测）。需要截断时先重定向到文件，或加 `set -o pipefail`。
+
 全量编译前先 `bash features/.harness/bin/pre-build-check`（见该脚本头注释）。
 
 ## 五段 + 实验设计

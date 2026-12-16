@@ -50,6 +50,57 @@ HARD_DEP_PKGS = (
 VIRT_FS = ("/proc", "/sys", "/dev")
 
 
+def _simple_commands(scan):
+    for part in re.split(r"(?:\|\||&&|[;|\n])", scan):
+        tokens = [t.strip("'\"") for t in part.strip().split()]
+        if tokens:
+            yield tokens
+
+
+def _adb_vars(scan):
+    names = set()
+    for m in re.finditer(
+        r"(?:^|[;&|\n]\s*)(?:export\s+|local\s+)?([A-Za-z_]\w*)=(['\"]?)([^;'\"\n]*)\2",
+        scan,
+    ):
+        if re.search(r"(?:^|\s)adb(?:\.exe)?(?:\s|$)", m.group(3)):
+            names.add(m.group(1))
+    return names
+
+
+def _command_parts(tokens):
+    i = 0
+    while i < len(tokens) and (
+        tokens[i] in ("sudo", "command", "env", "nohup")
+        or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[i])
+    ):
+        i += 1
+    has_timeout = False
+    if i < len(tokens) and tokens[i] == "timeout":
+        has_timeout = True
+        i += 1
+        while i < len(tokens) and tokens[i].startswith("-"):
+            i += 1
+        if i < len(tokens):
+            i += 1
+    if i >= len(tokens):
+        return "", [], has_timeout
+    return tokens[i].rsplit("/", 1)[-1], tokens[i + 1:], has_timeout
+
+
+def _adb_invocations(scan):
+    adb_vars = _adb_vars(scan)
+    for tokens in _simple_commands(scan):
+        prog, rest, has_timeout = _command_parts(tokens)
+        if not prog:
+            continue
+        is_adb = prog in ("adb", "adb.exe") or any(
+            prog in ("$" + name, "${" + name + "}") for name in adb_vars
+        )
+        if is_adb:
+            yield rest, has_timeout
+
+
 def analyze(cmd: str):
     """返回 (block: bool, reason: str)。block=True 表示应拦截。"""
     if not cmd:
@@ -104,19 +155,19 @@ def analyze(cmd: str):
         return True, "拦截：cat -r 虚拟文件系统（红线#2）。"
 
     # -------- 红线 #3：无 timeout 的阻塞性 adb 长命令（会卡死 agent / 浪费 token） --------
-    if re.search(r"\badb\b", scan):
-        has_timeout = bool(re.search(r"\btimeout\b", scan))
+    # 只看真正的 adb 调用（含 A="adb ..."; $A ... 变量形式），避免 grep/sed/echo 误报。
+    for rest, has_timeout in _adb_invocations(scan):
         # 连续 logcat（无 -d 一次性 dump、无 -c clear、无 timeout）
-        if re.search(r"\blogcat\b", scan) and not re.search(r"\s-(?:d|c)\b", scan) and not has_timeout:
+        if "logcat" in rest and not any(t in ("-d", "-c") for t in rest) and not has_timeout:
             return True, (
                 "拦截：连续 adb logcat 无 -d（一次性 dump）且无 timeout —— 会无限流式输出卡死 agent。"
-                "改用 `timeout N adb logcat -d`（dump 后退出）或带 -d。"
+                "改用 `timeout 30 adb -s <serial> logcat -d -t 200`。"
             )
         # wait-for-* 无 timeout（设备离线会无限等待）
-        if re.search(r"wait-for", scan) and not has_timeout:
+        if any(t.startswith("wait-for-") for t in rest) and not has_timeout:
             return True, (
                 "拦截：adb wait-for-* 无 timeout —— 设备离线时会无限等待。"
-                "改用 `timeout N adb wait-for-device`。"
+                "改用 `timeout 30 adb -s <serial> wait-for-device`（在 adb 前加 timeout）。"
             )
 
     # -------- 红线 #4：宿主脚本改写 system/sepolicy（freeze test 整目录 diff） --------
@@ -131,16 +182,21 @@ def analyze(cmd: str):
             )
 
     # -------- 红线 #5：无授权的刷机 / 清数据通道 --------
-    if re.search(r"\badb\b[^\n;|&]*\bsideload\b", scan):
-        return True, (
-            "拦截：adb sideload 属于刷机通道（红线#5），会覆盖系统分区。"
-            "必须先获得用户对目标设备的明确授权，并走 flash-verify 证明产物身份。"
-        )
-    if re.search(r"\bfastboot\b[^\n;|&]*\b(?:flash|erase|format|update|set_active)\b", scan):
-        return True, (
-            "拦截：fastboot 刷写/擦除（红线#5）。这些操作会改写分区，"
-            "必须先获得用户明确授权，并确认已知良好镜像已备份。"
-        )
+    for rest, _has_timeout in _adb_invocations(scan):
+        if "sideload" in rest:
+            return True, (
+                "拦截：adb sideload 属于刷机通道（红线#5），会覆盖系统分区。"
+                "必须先获得用户对目标设备的明确授权，并走 flash-verify 证明产物身份。"
+            )
+    for tokens in _simple_commands(scan):
+        prog, rest, _has_timeout = _command_parts(tokens)
+        if prog in ("fastboot", "fastboot.exe") and any(
+            t in ("flash", "erase", "format", "update", "set_active") for t in rest
+        ):
+            return True, (
+                "拦截：fastboot 刷写/擦除（红线#5）。这些操作会改写分区，"
+                "必须先获得用户明确授权，并确认已知良好镜像已备份。"
+            )
     if re.search(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?\b[^\n;|&]*\s+/(?:data|system|vendor|product|sdcard|storage|dev)?\s*(?:$|[;|&'\"])", scan):
         return True, (
             "拦截：rm -rf 直接作用于系统根目录（/data、/system、/vendor、/ 等，红线#5）。"
@@ -320,6 +376,16 @@ def main():
             ("adb logcat", True),
             ("adb -s abc logcat -v time", True),
             ("adb wait-for-device", True),
+            ("adb -s abc wait-for-device", True),
+            ("timeout 30 adb wait-for-device", False),
+            # 2026-12-14 修误报：只是检索/打印文档里的这几个词，不是执行 adb
+            ("grep -n 'adb wait-for-device' features/.harness/docs/device-guard-hook.md", False),
+            ("grep -n 'adb logcat' features/.harness/docs/device-guard-hook.md", False),
+            ("grep -n 'adb sideload' features/.harness/docs/device-guard-hook.md", False),
+            ("grep -n 'fastboot flash' features/.harness/docs/device-guard-hook.md", False),
+            ("sed -n '1,20p' features/.harness/bin/adb-device-guard; echo wait-for", False),
+            ("echo 'adb wait-for-device'", False),
+            ('A="adb -s abc"; $A wait-for-device', True),
             ("pm disable-user com.android.sdksandbox", True),
             ("pm uninstall com.android.systemui", True),
             ("pm disable-user com.android.music", False),  # 非硬依赖，放行（让 ab-experiment 处理）
