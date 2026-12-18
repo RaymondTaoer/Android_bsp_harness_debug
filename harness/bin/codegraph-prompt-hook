@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# CodeGraph prompt-hook 包装：仅本工程启用 + 限制长会话累积。
+# 同一 session 内：子项目 nudge 只注入一次；相同输出去重；单次截断；会话累计预算封顶。
+set -uo pipefail
+
+if [[ "${CODEGRAPH_NO_PROMPT_HOOK:-}" == "1" || "${CODEGRAPH_PROMPT_HOOK:-}" == "0" ]]; then
+  exit 0
+fi
+
+payload="$(cat)"
+[[ -n "$payload" ]] || exit 0
+
+if command -v codegraph.cmd >/dev/null 2>&1; then
+  CG_BIN="codegraph.cmd"
+elif command -v codegraph >/dev/null 2>&1; then
+  CG_BIN="codegraph"
+else
+  exit 0
+fi
+
+session="$(printf '%s' "$payload" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+session="$(printf '%s' "${session:-nosession}" | tr -cd 'A-Za-z0-9._-')"
+[[ -n "$session" ]] || session="nosession"
+
+state_dir="${TMPDIR:-/tmp}/codegraph-prompt-hook"
+mkdir -p "$state_dir" 2>/dev/null || true
+state_file="$state_dir/$session.state"
+
+max_chars="${CG_PROMPT_HOOK_MAX_CHARS:-4000}"
+session_budget="${CG_PROMPT_HOOK_SESSION_BUDGET:-20000}"
+
+find "$state_dir" -type f -mtime +7 -delete 2>/dev/null || true
+
+total=0; nudge=0; last_hash="-"
+if [[ -f "$state_file" ]]; then
+  read -r total nudge last_hash < "$state_file" 2>/dev/null || { total=0; nudge=0; last_hash="-"; }
+fi
+[[ "$total" =~ ^[0-9]+$ ]] || total=0
+[[ "$nudge" =~ ^[0-9]+$ ]] || nudge=0
+[[ -n "$last_hash" ]] || last_hash="-"
+
+# 会话预算耗尽后直接跳过，避免继续执行 codegraph（长会话省时且不再增长上下文）
+if (( session_budget - total <= 200 )); then
+  exit 0
+fi
+
+out="$(printf '%s' "$payload" | timeout 100 "$CG_BIN" prompt-hook 2>/dev/null)" || true
+[[ -n "$out" ]] || exit 0
+
+# 树根启动时子项目列表每次 prompt 都相同，每个 session 只注入一次
+if printf '%s' "$out" | grep -q "This workspace's CodeGraph indexes live in sub-projects"; then
+  if [[ "$nudge" == "1" ]]; then
+    exit 0
+  fi
+  nudge=1
+fi
+
+hash="$(printf '%s' "$out" | sha256sum | cut -d' ' -f1)"
+if [[ "$hash" == "$last_hash" ]]; then
+  printf '%s %s %s\n' "$total" "$nudge" "$last_hash" > "$state_file" 2>/dev/null || true
+  exit 0
+fi
+
+remaining=$(( session_budget - total ))
+if (( remaining <= 200 )); then
+  printf '%s %s %s\n' "$total" "$nudge" "$last_hash" > "$state_file" 2>/dev/null || true
+  exit 0
+fi
+
+size=${#out}
+if (( size > max_chars )); then
+  out="${out:0:$max_chars}"$'\n'"...[CodeGraph context truncated to ${max_chars} chars]"
+  size=${#out}
+fi
+if (( size > remaining )); then
+  out="${out:0:$remaining}"$'\n'"...[session CodeGraph context budget reached]"
+  size=${#out}
+fi
+
+total=$(( total + size ))
+printf '%s %s %s\n' "$total" "$nudge" "$hash" > "$state_file" 2>/dev/null || true
+printf '%s\n' "$out"
