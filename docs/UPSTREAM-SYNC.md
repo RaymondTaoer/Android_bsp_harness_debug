@@ -1,28 +1,22 @@
 # 上游 harness 同步报告
 
-- **生成时间**：2026-12-18 14:01 (+08:00)
+- **生成时间**：2026-12-22 16:47 (+08:00)
 - **上游源**：`Y:\RK3562Android\features\.harness`（只读，本次未写入任何文件）
-- **目标**：本仓库 `main`，同步起点 HEAD `d9d0e54`（与 `origin/main` 同步）
+- **目标**：本仓库 `main`，同步起点 HEAD `a5fe0d7`（与 `origin/main` 同步）
 - **硬约束**：只收框架；`docs/kb/`、`debugdoc/`、KB 正文、评估报告、原理图/客户资料永不入索引
-- **本次动作**：逐文件比对 105 个映射项 → 新增 3 项已入库；**1 项上游知识类文件按硬约束未入库**；8 项内容不同保留本地版本（全部为已知本地分叉）。
-- **合并后比对**：与上游一致 96 / 内容不同 8 / 有意未入库 1（见第 2 节）。
+- **本次动作**：逐文件比对 105 个映射项 → 新增 0 项；上游自 2026-12-18 13:53 起无任何文件改动（本轮为巡检，无上游新内容）；8 项内容不同保留本地版本（全部为已知本地分叉）；1 项上游知识类文件按硬约束继续未入库。
+- **比对结果**：与上游一致 96 / 内容不同 8 / 有意未入库 1（见第 1 节）。
 - 差异片段为 `diff -u 上游 → 仓库`：`-` 为上游侧独有行，`+` 为仓库侧独有行（每项取前 20 行）。
 
-## 1. 本次新增并入库（3 项）
+## 1. 因知识内容硬约束未入库（1 项，需人工裁决）
 
-- `harness/bin/codegraph-prompt-hook`（来源 `bin/codegraph-prompt-hook`，2691 B，mtime 2026-12-18 13:53）—— CodeGraph prompt-hook 包装：仅本工程启用 + 限制长会话累积（同 session 子项目 nudge 只注入一次、相同输出去重、单次截断、会话累计预算封顶）。
-- `harness/skills/android-selinux/SKILL.md`（来源 `skills/android-selinux/SKILL.md`，10105 B，mtime 2026-12-18 11:07）—— Android SELinux 权限问题定位与修复流程技能。
-- `harness/skills/android-selinux/scripts/avc-matrix.sh`（来源 `skills/android-selinux/scripts/avc-matrix.sh`，643 B，mtime 2026-12-18 11:08）—— AVC 日志归类计数脚本（SKILL.md 引用）。
-
-## 2. 因知识内容硬约束未入库（1 项，需人工裁决）
-
-### `skills/android-selinux/references/cases.md`（上游 10767 B / 128 行，mtime 2026-12-18 11:30）
+### `skills/android-selinux/references/cases.md`（上游 10767 B / 128 行，mtime 2026-12-18 11:30，未变更）
 
 - **未复制、未暂存、未提交**。内容为「Android SELinux 案例库（RK3562 CODESYS HMI / Android 13）」：按现象 → AVC → 根因 → 修复 → 落盘位置记录的实战调试案例，含具体项目/APK/固件路径与修复结论，属于项目内部调试知识/记录，按不变式 #1 不得进入 Git 索引。
 - 该文件仍保留在上游源码树原位；`harness/skills/android-selinux/SKILL.md` 中仍引用 `references/cases.md`（仓库内该引用当前无对应文件）。
 - **待人工决定**：① 若属通用技能资料，请人工裁去项目细节后另立框架文档再入库；② 若属项目调试记录，应归档到 `Y:\RK3562Android\debugdoc` 并从技能目录移除/改为指针。
 
-## 3. 保留的本地差异（8 项，未覆盖）
+## 2. 保留的本地差异（8 项，未覆盖）
 
 ### `harness/bin/kb-init`
 
@@ -156,6 +150,10 @@
 +
 +**闸门三问**（写 L-b / L-c 前逐条判断）：
 +1. **根因非显而易见？** 隔着协议层 / 构建系统 / 时序，一眼看不出；
++2. **平台级、会复发？** SELinux、PMS、预装、dts、RIL、boot 链路等；
++3. **git 查不到？** 知识是「为什么」，不是「改了什么」——git log 与
++   `handoff` 已覆盖后者，重复落盘是双重事实源。
++
 ```
 
 ### `harness/lib/common.sh`
@@ -185,6 +183,7 @@
 +#
 +# 【合并记录 2026-12-04】函数体取自上游同名实现。上游同时对 canon_path() 做了
 +# “/x/ 开头的盘符路径跳过 cygpath”的改动，本地**未采纳**：那会让 /y/... 与 Y:/...、
++# C:/Users/.../Temp 与 /tmp 重新分叉，路由前缀永不匹配。canon_path() 保持本地实现。
 ```
 
 ### `harness/skills/debugdoc-kb/SKILL.md`
@@ -214,6 +213,10 @@
 +（单索引 ≤5KB），也会把没有证据支撑的「已解决」写成看似权威的记录。
 +R6 落盘前先过**闸门三问**：
 +
++1. **根因非显而易见？** —— 隔着协议层 / 构建系统 / 时序，一眼看不出（如 ZIP2ZIP
++   剥 APK 签名、density 影响导航栏）。
++2. **平台级、会复发？** —— SELinux、PMS、预装、dts、RIL、boot 链路等下次还会遇到。
++3. **git 查不到？** —— 知识是「为什么」，不是「改了什么」；git 提交 + `handoff`
 ```
 
 ### `harness/tests/test-metrics.sh`
@@ -245,30 +248,31 @@
 +fi
 ```
 
-## 4. 未同步项与仓库独有
+## 3. 未同步项与仓库独有
 
 - **按规则不同步**：`.state/`、`.installed.tsv`、`.harness-version`、`.smb-tree`、任何 `.codegraph/`、`bin/__pycache__/`。
-- **因硬约束不入库**：`skills/android-selinux/references/cases.md`（见第 2 节）。
+- **因硬约束不入库**：`skills/android-selinux/references/cases.md`（见第 1 节）。
 - **仓库有、上游无（保留不删）**：本报告、`docs/DESIGN.md`、`docs/CODEGRAPH.md`、`docs/TROUBLESHOOTING.md`、
   `harness/examples/codegraph-roots.example.tsv`、`harness/skills/reserved/`，以及此前登记过的仓库独有脚本
   （`cg-build`、`cg-ensure`、`cg-exclude`、`cg-roots`、`bootstrap.sh`、`templates/feature-drift-ignore` 等）。
 - **映射例外**：上游 `codegraph-roots.tsv` 对应仓库 `harness/examples/codegraph-roots.rk3562.tsv`；上游根 `LEASE-PROTOCOL.md` 对应仓库 `harness/docs/LEASE-PROTOCOL.md`（一致）；上游 `docs/*` 对应仓库根 `docs/*`。
 - **受保护清单**：`harness/lib/common.sh` 仍为本地版本（未覆盖）；`harness/tests/test-harness.sh`、`harness/bin/check-drift`、`harness/bin/cg-ensure` 与上游逐字节一致。
 
-## 5. 验证
+## 4. 验证
 
 | 命令 | 结果 |
 |---|---|
-| `bash harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=118 FAIL=0 SKIP=14` —— **PASS**（约 11 分 22 秒） |
-| `bash -n`（新增脚本 `codegraph-prompt-hook`、`avc-matrix.sh`） | 全部通过 |
+| `git status --porcelain`（起点） | 空（干净） |
+| 回归 `bash harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=118 FAIL=0 SKIP=14` —— **PASS**（约 9 分 31 秒） |
+| `git ls-tree -r --name-only HEAD` 闸门复验 | 空 |
 
-## 6. 知识内容闸门
+## 5. 知识内容闸门
 
 - 提交前：`git add -A` 后以 `^docs/kb/|^debugdoc/|(^|/)KB(_PLAN)?\.md$` 校验暂存区，输出为空。
 - 提交后：`git ls-tree -r --name-only HEAD` 同口径复验，输出为空。
 - 未删除 `docs/kb/`，未使用 `git clean -x`，未改写历史；`skills/android-selinux/references/cases.md` 按硬约束未入库。
 
-## 7. 历史
+## 6. 历史
 
 - 2026-12-04：人工裁决 18 项差异，10 项吸收上游、8 项保留本地（明细见 `git show a97a9a0:docs/UPSTREAM-SYNC.md`）。
 - 2026-12-11：定时同步，0 新增、7 项差异登记（提交 `b9e475b`）。
@@ -276,4 +280,5 @@
 - 2026-12-14：定时巡检，上游自 12-04 起无改动，0 新增、差异维持 6 项，仅刷新本报告（提交 `4d3d78e`）。
 - 2026-12-16：定时同步，新增 2 个 `harness-session*`，23 项差异登记待合并（提交 `c63cc71`）。
 - 2026-12-16（晚）：人工执行合并，吸收上游 15 项，保留 8 项本地分叉，回归通过后提交（`d9d0e54`）。
-- 2026-12-18：定时同步，上游新技能 `android-selinux` 与 `codegraph-prompt-hook` 等 4 个新文件；入库 3 项，`references/cases.md` 按知识硬约束未入库；8 项本地差异维持不变。
+- 2026-12-18：定时同步，上游新技能 `android-selinux` 与 `codegraph-prompt-hook` 等 4 个新文件；入库 3 项，`references/cases.md` 按知识硬约束未入库；8 项本地差异维持不变（提交 `a5fe0d7`）。
+- 2026-12-22：定时巡检，上游自 12-18 13:53 起无改动；0 新增、8 项已知本地差异维持不变，仅刷新本报告。
