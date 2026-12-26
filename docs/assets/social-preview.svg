@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="Android BSP Harness — 让 AI 代理在真实源码树上说真话、给证据、不越界">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="55%" stop-color="#101b30"/>
+      <stop offset="100%" stop-color="#0d1a2b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#1e293b" stroke-width="1" opacity="0.5"/>
+    </pattern>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="28" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="640" fill="#0b1220"/>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#grid)" opacity="0.5"/>
+  <circle cx="1140" cy="110" r="230" fill="#22d3ee" opacity="0.08" filter="url(#glow)"/>
+  <circle cx="130" cy="590" r="230" fill="#34d399" opacity="0.07" filter="url(#glow)"/>
+
+  <g font-family="'Segoe UI','Microsoft YaHei','PingFang SC',Arial,sans-serif" text-anchor="middle">
+    <rect x="512" y="70" width="256" height="40" rx="20" fill="#0f2a3a" stroke="#22d3ee" stroke-opacity="0.55"/>
+    <circle cx="538" cy="90" r="5" fill="#34d399"/>
+    <text x="554" y="97" font-size="17" font-weight="700" letter-spacing="2" fill="#a5f3fc" text-anchor="start">ANDROID BSP HARNESS</text>
+
+    <text x="640" y="222" font-size="64" font-weight="800" fill="#f8fafc" letter-spacing="1">让 AI 代理在真实源码树上</text>
+    <text x="640" y="312" font-size="64" font-weight="800" fill="url(#accent)" letter-spacing="1">说真话、给证据、不越界</text>
+
+    <text x="640" y="386" font-size="25" fill="#cbd5e1">Android / BSP · 多库 CodeGraph 路由 · 漂移守卫 · 四段证据验收</text>
+    <text x="640" y="426" font-size="23" fill="#94a3b8">Claude Code · Codex · OpenCode · WorkBuddy · 纯 Bash · MIT</text>
+
+    <g font-size="20" font-weight="700">
+      <rect x="176" y="472" width="196" height="52" rx="12" fill="#0f2238" stroke="#1e3a5f"/>
+      <circle cx="200" cy="498" r="5" fill="#22d3ee"/>
+      <text x="214" y="505" fill="#e2e8f0" text-anchor="start">STATIC 符号</text>
+
+      <text x="398" y="505" font-size="26" fill="#38bdf8">→</text>
+
+      <rect x="424" y="472" width="196" height="52" rx="12" fill="#0f2238" stroke="#1e3a5f"/>
+      <circle cx="448" cy="498" r="5" fill="#22d3ee"/>
+      <text x="462" y="505" fill="#e2e8f0" text-anchor="start">BUILD 产物</text>
+
+      <text x="646" y="505" font-size="26" fill="#38bdf8">→</text>
+
+      <rect x="672" y="472" width="196" height="52" rx="12" fill="#0f2238" stroke="#1e3a5f"/>
+      <circle cx="696" cy="498" r="5" fill="#22d3ee"/>
+      <text x="710" y="505" fill="#e2e8f0" text-anchor="start">DEVICE 实测</text>
+
+      <text x="894" y="505" font-size="26" fill="#38bdf8">→</text>
+
+      <rect x="920" y="472" width="196" height="52" rx="12" fill="#0f2238" stroke="#1e3a5f"/>
+      <circle cx="944" cy="498" r="5" fill="#22d3ee"/>
+      <text x="958" y="505" fill="#e2e8f0" text-anchor="start">FEATURE 阈值</text>
+    </g>
+
+    <rect x="398" y="552" width="484" height="36" rx="18" fill="#0f2a3a" stroke="#22d3ee" stroke-opacity="0.45"/>
+    <text x="640" y="577" font-size="18" font-weight="700" fill="#a5f3fc">任何一段 SKIP → RESULT = INCOMPLETE ≠ PASS</text>
+
+    <text x="640" y="620" font-size="17" font-weight="600" fill="#64748b">github.com/RaymondTaoer/Android_bsp_harness_debug</text>
+  </g>
+</svg>

@@ -1,11 +1,26 @@
-# android-bsp-harness
+<div align="center">
+  <a href="https://github.com/RaymondTaoer/Android_bsp_harness_debug">
+    <img src="docs/assets/banner.svg" alt="Android BSP Harness — 让 AI 代理在真实源码树上说真话、给证据、不越界" width="100%">
+  </a>
 
-把 AI 编码代理（Claude Code / OpenCode / Codex / Cursor…）接到**一棵真实的 Android / BSP 源码树**上，
-让它: 知道自己在哪、查得到符号、改得动代码、**并且无法把"没验证"说成"验证通过"**。
+  <p><strong>把 AI 编码代理（Claude Code / OpenCode / Codex / WorkBuddy…）接到一棵真实的 Android / BSP 源码树，
+  让它知道自己在哪、查得到符号、改得动代码，并且无法把「没验证」说成「验证通过」。</strong></p>
+
+  <p>
+    <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/RaymondTaoer/Android_bsp_harness_debug?color=blue"></a>
+    <img alt="Platform" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows%20Git%20Bash-lightgrey">
+    <img alt="Shell" src="https://img.shields.io/badge/shell-pure%20bash-4EAA25?logo=gnubash&logoColor=white">
+    <img alt="Tests" src="https://img.shields.io/badge/tests-118%20passed%20%7C%200%20failed-brightgreen">
+    <a href="https://github.com/RaymondTaoer/Android_bsp_harness_debug/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/RaymondTaoer/Android_bsp_harness_debug"></a>
+    <a href="https://github.com/RaymondTaoer/Android_bsp_harness_debug/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/RaymondTaoer/Android_bsp_harness_debug?style=social"></a>
+  </p>
+</div>
+
+> **English TL;DR** — A pure-bash harness that keeps AI coding agents honest on real Android BSP trees (100 GB+, dozens of repos). It slices the tree into per-root CodeGraph indexes with explicit routing, guards scope drift, and gates every claim behind four-stage evidence: `STATIC → BUILD → DEVICE → FEATURE`. Any `SKIP` collapses the verdict to `INCOMPLETE` — never a fake pass. Works with Claude Code, Codex, OpenCode and WorkBuddy. MIT licensed.
 
 针对的场景很具体：几百 GB 的 Android BSP，几十上百个 git 仓，`out/` 与 `prebuilts/` 里全是生成物，
-一次全量索引要几小时，一次构建要几十分钟，一次上机要重启。在这种树上，模型最容易犯的不是"不会写代码"，
-而是**拿过期索引当事实、拿没跑过的构建当证据、把"无法判定"讲成"没问题"**。
+一次全量索引要几小时，一次构建要几十分钟，一次上机要重启。在这种树上，模型最容易犯的不是「不会写代码」，
+而是**拿过期索引当事实、拿没跑过的构建当证据、把「无法判定」讲成「没问题」**。
 
 本框架用四件事把这条路堵住：
 
@@ -15,6 +30,22 @@
 | 检索不乱来 | 语言以**实测**为准，不做扩展名白名单；失败即明确回退 ripgrep |
 | 验收不注水 | 四段证据 STATIC → BUILD → DEVICE → FEATURE，无法判定一律 `INCOMPLETE` |
 | 范围不越界 | 基线 + 脏集的漂移守卫，跨根影响面断言（`check-drift` / `cg-assert impact`） |
+
+### 你可能会需要它，如果……
+
+- 你的源码树大到**一次全量索引要几小时**，而 agent 还在拿三天前的索引当事实；
+- 你受够了「贴的构建日志是上一次的」「设备没连，但它说应该没问题」；
+- 你同时用 Claude Code / Codex / OpenCode / WorkBuddy，希望一套规则、skills 和 hooks 到处通用；
+- 你只希望 AI 改源码，不希望它越界修改、覆盖未提交改动，或者改坏别人 feature 的基线。
+
+框架提炼自一次真实的 **RK3562 Android 13 BSP** 调试：从上百个临时脚本与踩坑里收敛出协议、守卫与工具；
+**调试知识库本身不随仓库分发**（说明见第 5 节）。
+
+<p align="center">
+  <a href="https://github.com/RaymondTaoer/Android_bsp_harness_debug/stargazers">
+    <img alt="Star this repo" src="https://img.shields.io/badge/%E5%A6%82%E6%9E%9C%E6%9C%89%E7%94%A8%EF%BC%8C%E7%82%B9%E4%B8%AA%20Star-%E2%AD%90-f59e0b?style=for-the-badge">
+  </a>
+</p>
 
 ---
 
@@ -33,6 +64,9 @@
 ## 1. 四步到位
 
 ```bash
+git clone https://github.com/RaymondTaoer/Android_bsp_harness_debug.git
+cd Android_bsp_harness_debug
+
 # 0) 装进你的源码树（只复制到 <tree>/features/.harness，不动任何源码）
 bash install.sh --tree /path/to/android
 
@@ -211,11 +245,11 @@ bash features/my-feature/verify-my-feature.sh                 # 交付前
 
 ---
 
-## 6. 验证状态（2026-10-30 实测）
+## 6. 验证状态（2026-12-26 实测）
 
 | 项 | 结果 |
 |---|---|
-| `harness/tests/test-harness.sh --no-index` | `PASS=80 FAIL=0 SKIP=4`（shellcheck 未装 / --no-index 相关 3 条） |
+| `harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=118 FAIL=0 SKIP=14`（SKIP 为未装 shellcheck / 无 codegraph 索引等环境项） |
 | `cg-ensure --check`（真实树） | codegraph 1.6.2、`serve --mcp` 可用、claude/opencode 均已注册、7 个库中已建的均"可查询" |
 | `cg-route` 真实树 | `system` / `packages` / `frameworks`（含 `frameworks/base/packages` 消歧）/ `device/rockchip` 全部命中正确 |
 | 路径写法 | `Y:/...`、`/y/...`、`C:/Users/.../Temp/...` 三种入参收敛到同一路由结果 |
@@ -228,7 +262,7 @@ bash features/my-feature/verify-my-feature.sh                 # 交付前
 ## 7. 自测
 
 ```bash
-bash harness/tests/test-harness.sh             # 全量（含真建库，约 1-3 分钟）
+bash harness/tests/test-harness.sh             # 全量（含真建库）
 bash harness/tests/test-harness.sh --no-index  # 跳过真建库
 bash harness/tests/test-harness.sh --keep      # 保留临时目录
 ```
@@ -278,6 +312,11 @@ SMB / Windows 共享上 `ln -s` 会静默退化成复制（实测）。复制 + 
 - [`docs/DESIGN.md`](docs/DESIGN.md) —— 四段证据、退出码语义、诚实性铁律
 - [`docs/CODEGRAPH.md`](docs/CODEGRAPH.md) —— codegraph 1.6.x 的事实（命令、MCP、`codegraph.json` schema）
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) —— 假绿、损坏库、Windows/Git Bash、SMB 的坑
+- [`docs/USAGE.md`](docs/USAGE.md) —— 客户端 hooks / settings 接入与日常用法
+- [`docs/METRICS.md`](docs/METRICS.md) —— 事件指标：验收结果分布、路由命中率、工具使用量
+- [`docs/REPOS.md`](docs/REPOS.md) —— 仓库拆分、同步与分支约定
+- [`docs/UPSTREAM-SYNC.md`](docs/UPSTREAM-SYNC.md) —— 上游 harness 同步报告与待合并差异
+- [`docs/device-guard-hook.md`](docs/device-guard-hook.md) —— 设备侧危险命令拦截（adb-device-guard）
 - `<源码树>/debugdoc/KB.md` —— 调试知识库入口（**不随仓库分发**，位置与理由见第 5 节）
 - [`examples/rk3562/`](examples/rk3562/) —— 真实落地实例与踩坑记录（含实测的 7 根路由表）
 
@@ -292,6 +331,22 @@ HARNESS_ROOT=/y/RK3562Android bash harness/bin/cg-ensure --check
 
 不带这个变量会按"仓库位置向上三级"推导，指向错误目录，报
 `error: 路由表缺失 .../features/.harness/codegraph-roots.tsv`。
+
+## Star & Share
+
+如果这套「先证伪、再交付」的做法帮你少踩一次假绿，欢迎：
+
+- **Star**：点击右上角 ⭐，或直接打开 <https://github.com/RaymondTaoer/Android_bsp_harness_debug/stargazers>；
+- **转发给同事**：正在做 Android BSP / 嵌入式 / Linux 内核，或者刚被 AI 代理的「应该没问题」坑过的人；
+- **一键分享**：[分享到 X](https://twitter.com/intent/tweet?url=https%3A%2F%2Fgithub.com%2FRaymondTaoer%2FAndroid_bsp_harness_debug) · [分享到 Reddit](https://www.reddit.com/submit?url=https%3A%2F%2Fgithub.com%2FRaymondTaoer%2FAndroid_bsp_harness_debug&title=Android%20BSP%20Harness%20%E2%80%94%20keep%20AI%20coding%20agents%20honest%20on%20real%20BSP%20trees)；
+- **复制这段文案**发到群 / 朋友圈 / 即刻 / V2EX：
+
+  > 给 AI 编码代理做了一个 Android BSP harness：纯 bash，把几百 GB 源码树切成多个 CodeGraph 库做路由，带漂移守卫和四段证据验收（STATIC → BUILD → DEVICE → FEATURE），任何一段 SKIP 都判 INCOMPLETE，不让模型把「没验证」说成「通过」。支持 Claude Code / Codex / OpenCode / WorkBuddy，MIT。
+  > https://github.com/RaymondTaoer/Android_bsp_harness_debug
+
+- **反馈与共建**：遇到坑、想要新能力，欢迎提 Issue / PR；也欢迎把你自己的 `harness.conf` 根配置或验证脚本作为示例分享。
+
+---
 
 ## License
 
