@@ -1,35 +1,310 @@
 # 上游 harness 同步报告
 
-- **生成时间**：2026-12-24 17:30 (+08:00)
+- **生成时间**：2026-12-26 12:23 (+0800)
 - **上游源**：`Y:\RK3562Android\features\.harness`（只读，本次未写入任何文件）
-- **目标**：本仓库 `main`，同步起点 HEAD `f1df0b0`（与 `origin/main` 同步）
+- **目标**：本仓库 `main`，同步起点 HEAD `201a903`（与 `origin/main` 同步）
 - **硬约束**：只收框架；`docs/kb/`、`debugdoc/`、KB 正文、评估报告、原理图/客户资料永不入索引
-- **本次动作**：逐文件比对 105 个映射项 → 新增 0 项；上游自 2026-12-18 13:53 起无任何文件改动（本轮为巡检，无上游新内容）；8 项内容不同保留本地版本（全部为已知本地分叉）；1 项上游知识类文件按硬约束继续未入库。
-- **人工裁决（2026-12-22）**：逐项复核 8 项差异的上游侧与本地侧，确认上游侧均无本地缺失的修复或新增功能，8 项全部为本地增强/刻意分叉 → **裁决保留本地版本，无待合并项**（明细见第 2 节）。
-- **比对结果**：与上游一致 96 / 内容不同 8（均已裁决保留本地） / 有意未入库 1（见第 1 节）。
+- **本次动作**：逐文件比对 105 个映射项 → 新增 0 项；与上游一致 85 项；内容不同 19 项（全部不覆盖，按规则登记待人工合并：11 项上游 12-26 新改动 + 8 项已知本地保留分叉）；1 项上游知识类文件按硬约束继续未入库。
+- **保护清单**：`harness/tests/test-harness.sh`、`harness/bin/check-drift`、`harness/bin/cg-ensure` 与上游逐字节一致；`harness/lib/common.sh` 受保护未覆盖（见第 3 节）。
 - 差异片段为 `diff -u 上游 → 仓库`：`-` 为上游侧独有行，`+` 为仓库侧独有行（每项取前 20 行）。
 
-## 1. 因知识内容硬约束未入库（1 项，需人工裁决）
+## 1. 因知识内容硬约束未入库（1 项，需人工裁决，未变更）
 
-### `skills/android-selinux/references/cases.md`（上游 10767 B / 128 行，mtime 2026-12-18 11:30，未变更）
+- `skills/android-selinux/references/cases.md`（上游 10767 B / 128 行，mtime 2026-12-18 11:30）：项目内部 SELinux 调试案例库，属调试知识/项目记录，按不变式 #1 仍不复制、不暂存、不提交。上游 `SKILL.md` 内引用保持悬空。待人工裁去项目细节或归档至 `Y:\RK3562Android\debugdoc`。
 
-- **未复制、未暂存、未提交**。内容为「Android SELinux 案例库（RK3562 CODESYS HMI / Android 13）」：按现象 → AVC → 根因 → 修复 → 落盘位置记录的实战调试案例，含具体项目/APK/固件路径与修复结论，属于项目内部调试知识/记录，按不变式 #1 不得进入 Git 索引。
-- 该文件仍保留在上游源码树原位；`harness/skills/android-selinux/SKILL.md` 中仍引用 `references/cases.md`（仓库内该引用当前无对应文件）。
-- **待人工决定**：① 若属通用技能资料，请人工裁去项目细节后另立框架文档再入库；② 若属项目调试记录，应归档到 `Y:\RK3562Android\debugdoc` 并从技能目录移除/改为指针。
+## 2. 上游新改动待人工合并（11 项，本次未覆盖）
 
-## 2. 已人工裁决保留的本地差异（8 项，保留本地版本）
+### `harness/bin/adb-device-guard`
 
-2026-12-22 人工逐项复核结论：以下 8 项上游侧均无本地缺失的修复或新增功能，全部为本地增强或刻意分叉，**裁决保留本地版本（不覆盖、不吸收）**。后续定时同步仍按差异登记，不再视为待合并项。
+- 上游 mtime：2026-12-26 11:46:43（源 `.harness/bin/adb-device-guard`）
+- 摘要：上游 12-26 更新：adb-device-guard 误报修复与参数解析增强（上游 25199 B / 仓库 22163 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/bin/adb-device-guard	2026-12-26 11:46:43.266634900 +0800
++++ /d/workspace/user/android_bsp_harness/harness/bin/adb-device-guard	2026-12-16 17:10:43.312350300 +0800
+@@ -51,7 +51,7 @@
+ 
+ 
+ def _simple_commands(scan):
+-    for part in re.split(r"(?<!\\)(?:\|\||&&|[;|\n])", scan):
++    for part in re.split(r"(?:\|\||&&|[;|\n])", scan):
+         tokens = [t.strip("'\"") for t in part.strip().split()]
+         if tokens:
+             yield tokens
+@@ -101,79 +101,6 @@
+             yield rest, has_timeout
+ 
+ 
+-_ADB_VALUE_OPTS = ("-s", "-H", "-P", "-L", "-t")
+-
+-
+-def _adb_rest(rest):
+-    i = 0
+```
+
+### `harness/bin/cg-route`
+
+- 上游 mtime：2026-12-26 12:19:00（源 `.harness/bin/cg-route`）
+- 摘要：上游 12-26 更新：路径/调用方式调整（上游 4651 B / 仓库 4571 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/bin/cg-route	2026-12-26 12:19:00.545345700 +0800
++++ /d/workspace/user/android_bsp_harness/harness/bin/cg-route	2026-12-16 17:10:43.797562500 +0800
+@@ -15,9 +15,7 @@
+ # 退出码：0 命中；1 未登记（含故意不建库的冷区，不是工具故障）；2 路由表缺失
+ set -uo pipefail
+ 
+-SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+-case "$SCRIPT_DIR" in "$0") SCRIPT_DIR=. ;; esac
+-SCRIPT_DIR="$(cd "$SCRIPT_DIR" >/dev/null 2>&1 && pwd -P)"
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ # shellcheck source=../lib/common.sh
+ source "$SCRIPT_DIR/../lib/common.sh"
+ 
+```
+
+### `harness/bin/codegraph-prompt-hook`
+
+- 上游 mtime：2026-12-26 11:59:00（源 `.harness/bin/codegraph-prompt-hook`）
+- 摘要：上游 12-26 重写：直接读 codegraph-roots.tsv 生成子项目清单（上游 3163 B / 仓库 2691 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/bin/codegraph-prompt-hook	2026-12-26 11:59:00.166882500 +0800
++++ /d/workspace/user/android_bsp_harness/harness/bin/codegraph-prompt-hook	2026-12-18 13:53:19.386606700 +0800
+@@ -1,76 +1,69 @@
+ #!/usr/bin/env bash
+ # CodeGraph prompt-hook 包装：仅本工程启用 + 限制长会话累积。
+-# 子项目清单直接由 codegraph-roots.tsv 生成：codegraph prompt-hook 在 SMB 树根
+-# 要扫描整树（实测约 100s），清单本身是静态路由表，本地生成避免阻塞每次提交。
++# 同一 session 内：子项目 nudge 只注入一次；相同输出去重；单次截断；会话累计预算封顶。
+ set -uo pipefail
+ 
+ if [[ "${CODEGRAPH_NO_PROMPT_HOOK:-}" == "1" || "${CODEGRAPH_PROMPT_HOOK:-}" == "0" ]]; then
+   exit 0
+ fi
+ 
+-payload=""
+-IFS= read -r -d '' payload || true
++payload="$(cat)"
+ [[ -n "$payload" ]] || exit 0
+ 
+-script_dir="${BASH_SOURCE[0]%/*}"
+```
+
+### `harness/bin/harness-doctor`
+
+- 上游 mtime：2026-12-26 11:31:41（源 `.harness/bin/harness-doctor`）
+- 摘要：上游 12-26 更新：Python 探测跳过 WindowsApps 占位 shim（上游 14382 B / 仓库 14282 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/bin/harness-doctor	2026-12-26 11:31:41.329821100 +0800
++++ /d/workspace/user/android_bsp_harness/harness/bin/harness-doctor	2026-12-16 17:10:44.355959600 +0800
+@@ -25,9 +25,7 @@
+ # （command -v 能命中，但执行任何参数都退出 49、无输出，2026-11-26 实测）。
+ PY=""
+ for c in python3 python; do
+-  path="$(command -v "$c" 2>/dev/null)" || continue
+-  case "$path" in */WindowsApps/*|*AppInstallerPythonRedirector*) continue ;; esac
+-  if "$c" -c 'import sys' >/dev/null 2>&1; then
++  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys' >/dev/null 2>&1; then
+     PY="$c"; break
+   fi
+ done
+```
+
+### `harness/bin/harness-metrics-hook`
+
+- 上游 mtime：2026-12-26 11:49:27（源 `.harness/bin/harness-metrics-hook`）
+- 摘要：上游 12-26 更新：bash 侧分类快路径（上游 2623 B / 仓库 632 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/bin/harness-metrics-hook	2026-12-26 11:49:27.085024300 +0800
++++ /d/workspace/user/android_bsp_harness/harness/bin/harness-metrics-hook	2026-12-11 09:31:27.409343500 +0800
+@@ -1,12 +1,11 @@
+ #!/usr/bin/env bash
+-# PostToolUse hook wrapper. Reads stdin once; fast-paths classification in bash
+-# (no Python spawn per rg/grep on Windows) and keeps the common path cheap.
++# PostToolUse hook wrapper. Reads stdin once; only invokes Python for commands
++# that could be codegraph / ripgrep / cg-route, keeping the common path cheap.
+ # Always exits 0 and never writes stdout (must not pollute tool output).
+ set -uo pipefail
+ 
+-SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+-input=""
+-IFS= read -r -d '' input || true
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
++input="$(cat 2>/dev/null || true)"
+ [[ -n "$input" ]] || exit 0
+ 
+ case "$input" in
+@@ -14,57 +13,7 @@
+```
+
+### `harness/bin/py-run`
+
+- 上游 mtime：2026-12-26 11:54:04（源 `.harness/bin/py-run`）
+- 摘要：上游 12-26 更新：解释器探测跳过 WindowsApps 占位 shim + 缓存（上游 1882 B / 仓库 1459 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/bin/py-run	2026-12-26 11:54:04.413911200 +0800
++++ /d/workspace/user/android_bsp_harness/harness/bin/py-run	2026-12-11 09:31:27.428918600 +0800
+@@ -1,63 +1,35 @@
+ #!/usr/bin/env bash
+-# py-run —— 选一个真正可用的 Python 解释器再执行脚本
++# py-run —— 选一个**真正可用**的 Python 解释器再执行脚本
+ #
+-# Windows 的 python3 可能是 Microsoft Store 占位 shim：存在但执行即退出 49；
+-# 直接按 PATH 顺序探测每次都要等它失败数秒，所以跳过 WindowsApps 路径并把选中
+-# 解释器缓存在本机；默认 -S 跳过 site 初始化（本仓脚本只用标准库）。
++# 为什么需要它（2026-11-26 实测）：
++#   Windows 上 `python3` 可能只是 Microsoft Store 的占位 shim：
++#   `command -v python3` 存在，但执行任何参数都直接退出 49、没有任何输出。
++#   于是 `python3 adb-device-guard` 的 PreToolUse hook 在 Windows 上**静默失效**
++#   （hook 非 0 退出 = 非阻塞错误，工具照常执行），三条 adb 红线形同虚设。
++#   而服务器上通常只有 python3、没有 python —— 两端必须都能用。
++#
++# 用法：
++#   bash features/.harness/bin/py-run features/.harness/bin/adb-device-guard [args...]
++#   bash features/.harness/bin/py-run --selftest features/.harness/bin/adb-device-guard   # 不建议，见下
+```
+
+### `docs/USAGE.md`
+
+- 上游 mtime：2026-12-26 11:50:55（源 `.harness/docs/USAGE.md`）
+- 摘要：上游 12-26 更新：prompt-hook 本地生成清单说明（上游 6924 B / 仓库 6710 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/docs/USAGE.md	2026-12-26 11:50:55.630162600 +0800
++++ /d/workspace/user/android_bsp_harness/docs/USAGE.md	2026-12-16 17:10:45.311260200 +0800
+@@ -25,9 +25,6 @@
+ 其他项目的全局 guard），项目 hooks/skills 与用户级 MCP 仍生效；代价是用户级
+ permissions/env 也不加载。
+ 
+-`UserPromptSubmit` 的 `codegraph-prompt-hook` 直接读取 `codegraph-roots.tsv` 生成子项目
+-清单，不再执行 `codegraph prompt-hook` 扫描 SMB 整树（2026-12-26 实测约 100s → 本地生成）。
+-
+ ## 退出码与输出约定
+ 
+ | 码 | 含义 |
+```
+
+### `docs/device-guard-hook.md`
+
+- 上游 mtime：2026-12-26 11:51:09（源 `.harness/docs/device-guard-hook.md`）
+- 摘要：上游 12-26 更新：误报修复说明与启动器描述（上游 6142 B / 仓库 5584 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/docs/device-guard-hook.md	2026-12-26 11:51:09.324406600 +0800
++++ /d/workspace/user/android_bsp_harness/docs/device-guard-hook.md	2026-12-16 17:10:45.501697300 +0800
+@@ -5,7 +5,7 @@
+ ## 一、拦截器
+ 
+ - 脚本：`features/.harness/bin/adb-device-guard`（Python 3，无扩展名，已 `+x`）
+-- 启动器：`features/.harness/bin/py-run`（跳过 WindowsApps 占位 shim，选中解释器缓存在本机，按 `-S` 启动）
++- 启动器：`features/.harness/bin/py-run`（依次探测 `python3`、`python`、`py -3`，只 exec 真正可用的解释器）
+ - 行为：从 stdin 读 Claude Code / OpenCode 的 PreToolUse JSON（`tool_input.command`、`cwd`），命中规则则输出 `{"decision":"block","reason":"..."}` 并退出码 1；干净则退出码 0。
+ - 仅对 Bash 类工具生效；非 Bash / 空输入 / 坏 JSON / 无 Python → **失败开放**（放行），绝不因脚本故障阻断开发。
+ 
+@@ -33,8 +33,6 @@
+ 
+ > 规则 4 与 `ab-experiment` 内置清单级黑名单是**双重防护**：agent 通过 `ab-experiment apply` 走的禁用路径已被工具黑名单拦截；若 agent 绕过 skill 红线直接裸敲 `pm`，则由本护栏兜底。
+ 
+-> 2026-12-26 修误报：递归 grep 规则只把虚拟 FS 当作 `grep`/`rg` 的实际目标参数（模式串里的 `/dev/fuse`、`/proc/` 及其他命令的 `ip -br` 不触发）；logcat 规则只认真正的 `adb` 子命令或 `adb shell` 首命令（`echo "logcat ..."` 不再被当成流式 logcat）；sepolicy 改写规则只认写命令本身（`grep "type tee"` / `grep "neverallow.*tee"` 不再被当成 `tee` 改写）。`\|` 转义不再被拆成管道。
+-
+ ## 三、接入（已在仓库注册）
+ 
+ > hook 只从**启动目录**的 `.claude/settings.json` 加载，不向父目录继承。从
+```
+
+### `harness/root-rules/AGENTS.md`
+
+- 上游 mtime：2026-12-26 11:56:39（源 `.harness/root-rules/AGENTS.md`）
+- 摘要：上游 12-26 更新：项目级约束措辞扩充（上游 4212 B / 仓库 3693 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/root-rules/AGENTS.md	2026-12-26 11:56:39.837303600 +0800
++++ /d/workspace/user/android_bsp_harness/harness/root-rules/AGENTS.md	2026-12-16 17:10:45.705669600 +0800
+@@ -35,10 +35,6 @@
+ ## 修改与验证
+ 
+ - 用户执行 Android 编译、打包和刷机；代理只改源码/配置并给出精确验证命令。
+-- 项目相关问题只做项目内约束：不修改 `~/.claude/` 全局 settings/hooks/skills；确需改全局先确认。
+-- 明确缺陷直接修，先给 1–3 行根因/假设；交互流程、硬件归属不确定先确认再改，不按猜测实现整版。
+-- 界面只显示版本号，时间戳只进文件名；15 个物理按键 IO 由 Debian CODESYS 独占，Android 只通知前台。
+-- 设备故障诊断前先确认运行的是当前构建（时间戳/镜像或策略 hash），旧构建结论作废。
+ - 修改前检查目标文件的工作树状态，不覆盖用户未提交改动。
+ - AOSP 主仓在 SMB 上禁止 `git commit/push/tag`；写操作只在持有本地副本的一端执行。
+ - `features/`（harness）与 `debugdoc/` 独立仓允许在 Samba 端提交（Claude/Codex
+```
+
+### `harness/root-rules/CLAUDE.md`
+
+- 上游 mtime：2026-12-26 11:56:39（源 `.harness/root-rules/CLAUDE.md`）
+- 摘要：上游 12-26 更新：项目级约束措辞扩充（上游 9275 B / 仓库 8191 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/root-rules/CLAUDE.md	2026-12-26 11:56:39.379947600 +0800
++++ /d/workspace/user/android_bsp_harness/harness/root-rules/CLAUDE.md	2026-12-16 17:10:45.917862300 +0800
+@@ -27,7 +27,6 @@
+ - SMB/NFS 上的 CodeGraph 只读：禁止 `init/sync/index`、watcher；本地盘项目不受限。
+ - 写源码/构建前用 `source_is_network_fs` 的实际文件系统类型判断，不看盘符。
+ - 共享脚本/hook 禁止写死任一端绝对路径；客户端项目级配置可保存本机路径，服务器脚本不得读取。
+-- 项目相关问题只做项目内约束：不修改用户级/全局配置（`~/.claude/` 全局 settings/hooks/skills/插件）或全局规则；确需改全局先提出并等用户明确批准。
+ - AOSP 主仓在 SMB 上禁止 `commit/push/tag`、切分支、reset；写操作在本地副本执行。
+ - `features/`（harness）与 `debugdoc/` 是独立 git 仓，允许 Samba 端由 Claude/Codex
+   提交；不夹带 AOSP 主仓改动。harness 用 `repo-git harness`；改根规则后
+@@ -72,9 +71,6 @@
+ 
+ - 用户执行编译/打包/刷机；代理改源码/config，给精确目标、预期结果和验证命令，
+   不擅自启动长构建。
+-- 明确缺陷直接动手：先给 1–3 行根因/关键假设，再修改或运行诊断，不先出长计划空等确认；
+-  交互流程、硬件/协议归属等不确定约束先用 1–3 行确认关键假设，不按猜测实现整版。
+-- 改 UI/交互前先核对现有页面约定；界面只显示版本号，构建时间戳只进文件名，不上界面。
+ - 修改前看目标文件 `git status`/diff，不覆盖用户未提交改动。
+ - 不改 `out/ rockdev/ IMAGE/ prebuilts/` 生成物；不把 `kernel/` 当真实内核源码。
+ - `system/sepolicy` 随整包验证；禁止单文件替换规避 freeze test。
+```
+
+### `harness/root-rules/claude-settings.json`
+
+- 上游 mtime：2026-12-26 11:56:40（源 `.harness/root-rules/claude-settings.json`）
+- 摘要：上游 12-26 更新：新增 UserPromptSubmit codegraph-prompt-hook 注册（上游 1303 B / 仓库 1045 B）
+
+```diff
+--- /y/RK3562Android/features/.harness/root-rules/claude-settings.json	2026-12-26 11:56:40.307301500 +0800
++++ /d/workspace/user/android_bsp_harness/harness/root-rules/claude-settings.json	2026-12-11 09:31:27.465752100 +0800
+@@ -19,17 +19,6 @@
+         ]
+       }
+     ],
+-    "UserPromptSubmit": [
+-      {
+-        "hooks": [
+-          {
+-            "type": "command",
+-            "command": "bash \"$CLAUDE_PROJECT_DIR/features/.harness/bin/codegraph-prompt-hook\"",
+-            "timeout": 20
+-          }
+-        ]
+-      }
+-    ],
+     "PostToolUse": [
+       {
+         "matcher": "Bash",
+```
+
+## 3. 已人工裁决保留的本地差异（8 项，保留本地版本）
+
+2026-12-22 人工逐项复核结论：以下 8 项为本地增强或刻意分叉，保留本地版本（不覆盖、不吸收）。后续定时同步仍按差异登记。
 
 ### `harness/bin/kb-init`
 
-- 上游 mtime：2026-11-14 17:12（10580 B） / 仓库 11146 B
-- 上游侧独有 0 行 / 仓库侧独有 7 行
-- 摘要：已知刻意分叉：本地多出解决台账 `docs/debug/resolved-ledger.tsv` 初始化块（L-b 层，+7 行），上游无此段。保留本地版本。
+- 上游 mtime：2026-11-14 17:12:14（源 `.harness/bin/kb-init`）
+- 摘要：已知本地分叉：本地多出解决台账 resolved-ledger.tsv 初始化块（+7 行，上游无此段），保留本地版本
 
 ```diff
---- Y:/RK3562Android/features/.harness/bin/kb-init
-+++ harness/bin/kb-init
+--- /y/RK3562Android/features/.harness/bin/kb-init	2026-11-14 17:12:14.000000000 +0800
++++ /d/workspace/user/android_bsp_harness/harness/bin/kb-init	2026-12-11 09:31:27.418404800 +0800
 @@ -121,6 +121,14 @@
  EOF
  )"
@@ -44,17 +319,17 @@
 +
  # ---- 内容仓目录 ----
  for d in "${DOCS_DIRS[@]}"; do
+   put "docs/$d/README.md" "$(render "$KB_SRC/CATEGORY.md.template" "$d" "${PURPOSE[$d]}")"
 ```
 
 ### `harness/examples/codegraph-roots.rk3562.tsv`
 
-- 上游 mtime：2026-12-14 17:55（3888 B） / 仓库 4172 B
-- 上游侧独有 3 行 / 仓库侧独有 5 行
-- 摘要：数据行一致，仅表头注释不同（本地 5 行写明生成物/最长前缀/MCP 只暴露 explore，上游 3 行简表头）。保留本地版本。
+- 上游 mtime：2026-12-14 17:55:00（源 `.harness/codegraph-roots.tsv`）
+- 摘要：已知本地分叉：数据行一致，仅表头注释不同（本地 5 行说明更长），保留本地版本
 
 ```diff
---- Y:/RK3562Android/features/.harness/codegraph-roots.tsv
-+++ harness/examples/codegraph-roots.rk3562.tsv
+--- /y/RK3562Android/features/.harness/codegraph-roots.tsv	2026-12-14 17:55:00.580342200 +0800
++++ /d/workspace/user/android_bsp_harness/harness/examples/codegraph-roots.rk3562.tsv	2026-12-11 09:31:27.447693000 +0800
 @@ -1,6 +1,8 @@
 -# 本文件由 cg-roots sync 生成，勿手改（改 features/harness.conf 后重新生成）
 -# 列：dir<TAB>tag<TAB>db_rel<TAB>langs<TAB>db_root
@@ -66,17 +341,17 @@
 +# callers/impact/node/files/status 用 CLI，且 projectPath 必须恰好等于叶子库根。
  #dir	tag	db_rel	langs	db_root
  kernel-5.10/drivers/gpu	kernel-5.10	kernel-5.10/drivers/gpu/.codegraph	c,cpp	kernel-5.10/drivers/gpu
+ kernel-5.10/drivers/net	kernel-5.10	kernel-5.10/drivers/net/.codegraph	c,cpp,objc	kernel-5.10/drivers/net
 ```
 
 ### `docs/KNOWLEDGE-BASE.md`
 
-- 上游 mtime：2026-12-03 16:39（1754 B） / 仓库 8757 B
-- 上游侧独有 22 行 / 仓库侧独有 105 行
-- 摘要：本地大幅扩充（8757 B vs 上游 1754 B），包含方法论与项目约定；上游为简版。保留本地版本。
+- 上游 mtime：2026-12-03 16:39:08（源 `.harness/docs/KNOWLEDGE-BASE.md`）
+- 摘要：已知本地分叉：本地模板大幅扩充（8757 B vs 上游 1754 B），保留本地版本
 
 ```diff
---- Y:/RK3562Android/features/.harness/docs/KNOWLEDGE-BASE.md
-+++ docs/KNOWLEDGE-BASE.md
+--- /y/RK3562Android/features/.harness/docs/KNOWLEDGE-BASE.md	2026-12-03 16:39:08.866399200 +0800
++++ /d/workspace/user/android_bsp_harness/docs/KNOWLEDGE-BASE.md	2026-12-11 09:31:27.333818600 +0800
 @@ -1,32 +1,142 @@
 -# 知识库与 harness 的分工
 +# 调试知识库的规则架构设计
@@ -99,13 +374,12 @@
 
 ### `harness/kb/KB.md.template`
 
-- 上游 mtime：2026-11-14 17:12（3209 B） / 仓库 3542 B
-- 上游侧独有 1 行 / 仓库侧独有 4 行
-- 摘要：本地模板扩充（3542 B vs 上游 3209 B），多出解决台账入口与落盘闸门口径；保留本地版本。
+- 上游 mtime：2026-11-14 17:12:14（源 `.harness/kb/KB.md.template`）
+- 摘要：已知本地分叉：本地多出解决台账入口与落盘闸门口径，保留本地版本
 
 ```diff
---- Y:/RK3562Android/features/.harness/kb/KB.md.template
-+++ harness/kb/KB.md.template
+--- /y/RK3562Android/features/.harness/kb/KB.md.template	2026-11-14 17:12:14.000000000 +0800
++++ /d/workspace/user/android_bsp_harness/harness/kb/KB.md.template	2026-12-11 09:31:27.450721600 +0800
 @@ -27,6 +27,9 @@
  | 官方 PDF 文档 | rkdocs | `index/rkdocs.md` |
  | 源码符号/调用链 | （走规则正文） | codegraph MCP，见树根规则正文 |
@@ -128,13 +402,12 @@
 
 ### `harness/kb/KB_PLAN.md.template`
 
-- 上游 mtime：2026-11-14 17:12（14432 B） / 仓库 16075 B
-- 上游侧独有 0 行 / 仓库侧独有 20 行
-- 摘要：本地模板扩充（16075 B vs 上游 14432 B），含落盘分级等本地规划；保留本地版本。
+- 上游 mtime：2026-11-14 17:12:14（源 `.harness/kb/KB_PLAN.md.template`）
+- 摘要：已知本地分叉：本地多出 4.4 解决台账与落盘闸门整节，保留本地版本
 
 ```diff
---- Y:/RK3562Android/features/.harness/kb/KB_PLAN.md.template
-+++ harness/kb/KB_PLAN.md.template
+--- /y/RK3562Android/features/.harness/kb/KB_PLAN.md.template	2026-11-14 17:12:14.000000000 +0800
++++ /d/workspace/user/android_bsp_harness/harness/kb/KB_PLAN.md.template	2026-12-11 09:31:27.452229500 +0800
 @@ -133,6 +133,32 @@
  - 引用格式：`[D-0001]`、`[P-0001]`、`[S-0001]`、`RKDocs:<相对路径>`、`debugdoc/docs/debug/xxx.md`。
  - **结论必须带来源引用**；索引/摘要无此条目时明确说「索引无此条目」，禁止臆测文档内容。
@@ -153,51 +426,16 @@
 +
 +**闸门三问**（写 L-b / L-c 前逐条判断）：
 +1. **根因非显而易见？** 隔着协议层 / 构建系统 / 时序，一眼看不出；
-+2. **平台级、会复发？** SELinux、PMS、预装、dts、RIL、boot 链路等；
-+3. **git 查不到？** 知识是「为什么」，不是「改了什么」——git log 与
-+   `handoff` 已覆盖后者，重复落盘是双重事实源。
-+
-```
-
-### `harness/lib/common.sh`
-
-- 上游 mtime：2026-12-04 08:52（14481 B） / 仓库 14617 B
-- 上游侧独有 3 行 / 仓库侧独有 5 行
-- 摘要：**受保护**：上游把 `canon_path()` 改为对 `/x/` 开头路径跳过 cygpath；本地保留无条件 cygpath 归一口径（否则 `Y:/` 与 `/y/`、`C:/.../Temp` 与 `/tmp` 分叉，路由失效），另多合并记录注释。保留本地版本。
-
-```diff
---- Y:/RK3562Android/features/.harness/lib/common.sh
-+++ harness/lib/common.sh
-@@ -61,9 +61,7 @@
-     *) p="$(norm_path "$PWD")/$p" ;;
-   esac
-   p="$(norm_path "$p")"
--  # Git Bash already gives us the stable /y/... form for drive paths. Avoid a
--  # costly cygpath round-trip through SMB when the path is already canonical.
--  if command -v cygpath >/dev/null 2>&1 && [[ ! "$p" =~ ^/[A-Za-z]/ ]]; then
-+  if command -v cygpath >/dev/null 2>&1; then
-     w="$(cygpath -w "$p" 2>/dev/null || true)"
-     [[ -n "$w" ]] && p="$(norm_path "$w")"
-   fi
-@@ -370,6 +368,10 @@
- # 事件表：epoch<TAB>iso<TAB>host<TAB>event<TAB>feature<TAB>result<TAB>pass<TAB>fail<TAB>skip<TAB>value<TAB>note
- # 用途：验收 RESULT 分布 / INCOMPLETE 比例、cg-route 命中率、codegraph 与 ripgrep 使用量。
- # 写失败绝不影响主流程；HARNESS_METRICS_DISABLE=1 可关闭。
-+#
-+# 【合并记录 2026-12-04】函数体取自上游同名实现。上游同时对 canon_path() 做了
-+# “/x/ 开头的盘符路径跳过 cygpath”的改动，本地**未采纳**：那会让 /y/... 与 Y:/...、
-+# C:/Users/.../Temp 与 /tmp 重新分叉，路由前缀永不匹配。canon_path() 保持本地实现。
 ```
 
 ### `harness/skills/debugdoc-kb/SKILL.md`
 
-- 上游 mtime：2026-12-02 11:12（4776 B） / 仓库 6253 B
-- 上游侧独有 1 行 / 仓库侧独有 19 行
-- 摘要：已知刻意分叉：本地保留「问题落盘闸门（三问）」整节与 R6 口径；上游 R6 仅写按命名规范落盘。保留本地版本。
+- 上游 mtime：2026-12-02 11:12:10（源 `.harness/skills/debugdoc-kb/SKILL.md`）
+- 摘要：已知本地分叉：本地保留「问题落盘闸门（三问）」整节与 R6 口径，保留本地版本
 
 ```diff
---- Y:/RK3562Android/features/.harness/skills/debugdoc-kb/SKILL.md
-+++ harness/skills/debugdoc-kb/SKILL.md
+--- /y/RK3562Android/features/.harness/skills/debugdoc-kb/SKILL.md	2026-12-02 11:12:10.674123700 +0800
++++ /d/workspace/user/android_bsp_harness/harness/skills/debugdoc-kb/SKILL.md	2026-12-11 09:31:27.480456600 +0800
 @@ -31,13 +31,35 @@
  | R3 | 先读候选文档 L2 头部摘要 | 不跳过摘要直接读全文 |
  | R4 | md 按节读；PDF 先转 md 再定向抽取 | 禁止 PDF 整本加载；单次 ≤5K tokens |
@@ -216,21 +454,16 @@
 +（单索引 ≤5KB），也会把没有证据支撑的「已解决」写成看似权威的记录。
 +R6 落盘前先过**闸门三问**：
 +
-+1. **根因非显而易见？** —— 隔着协议层 / 构建系统 / 时序，一眼看不出（如 ZIP2ZIP
-+   剥 APK 签名、density 影响导航栏）。
-+2. **平台级、会复发？** —— SELinux、PMS、预装、dts、RIL、boot 链路等下次还会遇到。
-+3. **git 查不到？** —— 知识是「为什么」，不是「改了什么」；git 提交 + `handoff`
 ```
 
 ### `harness/tests/test-metrics.sh`
 
-- 上游 mtime：2026-12-04 08:58（2970 B） / 仓库 3513 B
-- 上游侧独有 3 行 / 仓库侧独有 11 行
-- 摘要：已知刻意分叉：本地守卫仅当真实源码树（`features/harness.conf` + `device/`）存在才断言 `cg-route` 自记录，否则 SKIP；上游写法在框架仓内必假红。保留本地版本。
+- 上游 mtime：2026-12-04 08:58:39（源 `.harness/tests/test-metrics.sh`）
+- 摘要：已知本地分叉：本地 cg-route 自记录用例仅在真实源码树存在时断言，框架仓内 SKIP，保留本地版本
 
 ```diff
---- Y:/RK3562Android/features/.harness/tests/test-metrics.sh
-+++ harness/tests/test-metrics.sh
+--- /y/RK3562Android/features/.harness/tests/test-metrics.sh	2026-12-04 08:58:39.238254100 +0800
++++ /d/workspace/user/android_bsp_harness/harness/tests/test-metrics.sh	2026-12-11 09:31:27.513638600 +0800
 @@ -47,9 +47,17 @@
  has 'Route  : total=3' && ok "hook 跳过 cg-route（不重复计数）" || bad "hook 重复计数 cg-route" "$OUT"
  
@@ -251,31 +484,56 @@
 +fi
 ```
 
-## 3. 未同步项与仓库独有
+### `harness/lib/common.sh`
+
+- 上游 mtime：2026-12-26 12:18:55（源 `.harness/lib/common.sh`）
+- 摘要：**受保护**：上游 12-26 改动未覆盖；本地保留 canon_path() 无条件 cygpath 归一口径与 HARNESS_LIB_DIR 兼容，避免 /y/ 与 Y:/ 等路径分叉致路由失效
+
+```diff
+--- /y/RK3562Android/features/.harness/lib/common.sh	2026-12-26 12:18:55.863226000 +0800
++++ /d/workspace/user/android_bsp_harness/harness/lib/common.sh	2026-12-11 09:31:27.456233700 +0800
+@@ -13,15 +13,7 @@
+ 
+ set -u
+ 
+-case "${OSTYPE:-}" in
+-  msys*|cygwin*|win32*) HARNESS_OS=windows ;;
+-  *) HARNESS_OS=linux ;;
+-esac
+-case "${BASH_SOURCE[0]}" in
+-  */*) HARNESS_LIB_DIR="${BASH_SOURCE[0]%/*}" ;;
+-  *) HARNESS_LIB_DIR=. ;;
+-esac
+-HARNESS_LIB_DIR="$(cd "$HARNESS_LIB_DIR" >/dev/null 2>&1 && pwd -P)"
++HARNESS_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)"
+ 
+ norm_path() {
+   local p="${1//\\//}"
+@@ -35,10 +27,10 @@
+```
+
+## 4. 未同步项与仓库独有
 
 - **按规则不同步**：`.state/`、`.installed.tsv`、`.harness-version`、`.smb-tree`、任何 `.codegraph/`、`bin/__pycache__/`。
 - **因硬约束不入库**：`skills/android-selinux/references/cases.md`（见第 1 节）。
-- **仓库有、上游无（保留不删）**：本报告、`docs/DESIGN.md`、`docs/CODEGRAPH.md`、`docs/TROUBLESHOOTING.md`、
-  `harness/examples/codegraph-roots.example.tsv`、`harness/skills/reserved/`，以及此前登记过的仓库独有脚本
-  （`cg-build`、`cg-ensure`、`cg-exclude`、`cg-roots`、`bootstrap.sh`、`templates/feature-drift-ignore` 等）。
-- **映射例外**：上游 `codegraph-roots.tsv` 对应仓库 `harness/examples/codegraph-roots.rk3562.tsv`；上游根 `LEASE-PROTOCOL.md` 对应仓库 `harness/docs/LEASE-PROTOCOL.md`（一致）；上游 `docs/*` 对应仓库根 `docs/*`。
-- **受保护清单**：`harness/lib/common.sh` 仍为本地版本（未覆盖）；`harness/tests/test-harness.sh`、`harness/bin/check-drift`、`harness/bin/cg-ensure` 与上游逐字节一致。
+- **仓库有、上游无（保留不删）**：本报告、`docs/DESIGN.md`、`docs/CODEGRAPH.md`、`docs/TROUBLESHOOTING.md`、`harness/examples/codegraph-roots.example.tsv`、`harness/skills/reserved/`、`examples/rk3562/` 及文档/根文件。
+- **映射例外**：上游 `codegraph-roots.tsv` → 仓库 `harness/examples/codegraph-roots.rk3562.tsv`；上游 `LEASE-PROTOCOL.md` → 仓库 `harness/docs/LEASE-PROTOCOL.md`（一致）；上游 `bootstrap.sh` → 仓库 `harness/bootstrap.sh`（一致）；上游 `docs/*` → 仓库根 `docs/*`。
 
-## 4. 验证
+## 5. 验证
 
 | 命令 | 结果 |
 |---|---|
 | `git status --porcelain`（起点） | 空（干净） |
-| 回归 `bash harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=118 FAIL=0 SKIP=14` —— **PASS**（约 9 分 31 秒） |
+| 回归 `bash harness/tests/test-harness.sh --no-index` | `SUMMARY PASS=118 FAIL=0 SKIP=14` —— **PASS**（约 20 分 46 秒） |
 | `git ls-tree -r --name-only HEAD` 闸门复验 | 空 |
 
-## 5. 知识内容闸门
+## 6. 知识内容闸门
 
 - 提交前：`git add -A` 后以 `^docs/kb/|^debugdoc/|(^|/)KB(_PLAN)?\.md$` 校验暂存区，输出为空。
-- 提交后：`git ls-tree -r --name-only HEAD` 同口径复验，输出为空。
+- 提交后：`git ls-tree -r --name-only HEAD` 同口径复验，空。
 - 未删除 `docs/kb/`，未使用 `git clean -x`，未改写历史；`skills/android-selinux/references/cases.md` 按硬约束未入库。
 
-## 6. 历史
+## 7. 历史
 
 - 2026-12-04：人工裁决 18 项差异，10 项吸收上游、8 项保留本地（明细见 `git show a97a9a0:docs/UPSTREAM-SYNC.md`）。
 - 2026-12-11：定时同步，0 新增、7 项差异登记（提交 `b9e475b`）。
@@ -286,4 +544,5 @@
 - 2026-12-18：定时同步，上游新技能 `android-selinux` 与 `codegraph-prompt-hook` 等 4 个新文件；入库 3 项，`references/cases.md` 按知识硬约束未入库；8 项本地差异维持不变（提交 `a5fe0d7`）。
 - 2026-12-22：定时巡检，上游自 12-18 13:53 起无改动；0 新增、8 项已知本地差异维持不变，仅刷新本报告（提交 `cab7185`）。
 - 2026-12-22（晚）：人工裁决本轮 8 项差异，逐项复核确认均为本地增强/刻意分叉（上游侧无缺失功能），全部保留本地版本，待合并项清零；无 harness 代码改动，仅更新本报告。
-- 2026-12-24：定时巡检，上游自 12-18 13:53 起无改动（8 项差异大小/行数/mtime 与上轮逐一相符）；0 新增、8 项已知本地差异维持不变，仅刷新本报告（提交见 `git log`）。
+- 2026-12-24：定时巡检，上游自 12-18 13:53 起无改动（8 项差异大小/行数/mtime 与上轮逐一相符）；0 新增、8 项已知本地差异维持不变，仅刷新本报告（提交 `201a903`）。
+- 2026-12-26：定时同步，上游 12-26 上午集中更新 11 个文件（adb-device-guard、cg-route、codegraph-prompt-hook、harness-doctor、harness-metrics-hook、py-run、USAGE、device-guard-hook、root-rules AGENTS/CLAUDE/claude-settings）；0 新增（cases.md 仍按硬约束未入库），19 项差异登记待人工合并；仅刷新本报告。
